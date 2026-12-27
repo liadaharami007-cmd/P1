@@ -83,6 +83,20 @@ const top = (title, sub, right = '') => `<header class="top"><h1>${title}${sub ?
 const moreBtn = `<a class="ib" href="#/more" aria-label="עוד"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg></a>`;
 
 // ---------------------------------------------------------------- בית
+// התאוששות ושינה — רק מנתונים שהתקבלו בפועל (WHOOP / Apple). בלי נתונים: "לא מחובר" + כפתור חיבור.
+const recCard = (a) => {
+  const rec = a.recovery, sl = a.sleep, sr = a.strain, hr = a.resting_hr;
+  if (!rec && !sl && !sr && !hr) {
+    return `<section class="card"><div class="row"><h2 style="margin:0">התאוששות ושינה</h2><span class="sp"></span><span class="pill m">לא מחובר</span></div>
+      <p class="mt" style="margin:10px 0">אחוז התאוששות, שעות שינה, Strain ודופק במנוחה יופיעו כאן אחרי חיבור WHOOP.</p><a class="btn ghost sm" href="#/connect">לחיבור WHOOP</a></section>`;
+  }
+  const col = rec ? (rec.value >= 67 ? 'var(--green)' : rec.value >= 34 ? 'var(--amber)' : 'var(--red)') : 'var(--blue)';
+  const src = [rec, sl, sr, hr].find(Boolean).source === 'whoop' ? 'WHOOP' : 'Apple Health';
+  return `<section class="card"><div class="row"><h2 style="margin:0">התאוששות ושינה</h2><span class="sp"></span><span class="mt">${src}</span></div>
+    <div class="en">${rec ? `<div><b style="color:${col}">${n0(rec.value)}%</b><span>התאוששות</span></div>` : ''}${sl ? `<div><b>${n1(sl.value)}</b><span>שעות שינה</span></div>` : ''}
+    ${sr ? `<div><b>${n1(sr.value)}</b><span>Strain</span></div>` : ''}${hr ? `<div><b>${n0(hr.value)}</b><span>דופק מנוחה</span></div>` : ''}</div>
+    ${rec ? `<p class="mt" style="margin:10px 0 0">${rec.value >= 67 ? 'התאוששות טובה — יום מתאים לאימון מלא.' : rec.value >= 34 ? 'התאוששות בינונית — אפשר להתאמן, בלי לדחוף לשיא.' : 'התאוששות נמוכה — יום קל או מנוחה יעזרו לגוף.'}</p>` : ''}</section>`;
+};
 async function viewHome() {
   const d = await api('/api/fit/day?day=' + S.day);
   const t = d.targets, g = d.intake, e = d.energy, a = d.activity, tgt = d.target_kcal;
@@ -96,6 +110,7 @@ async function viewHome() {
       <div><span>הוצאה משוערת</span><b>${e.tdee ? '~' + n0(e.tdee) : e.range ? rg(e.range[0], e.range[1]) : '—'}</b></div>
       <div><span>צעדים</span><b>${a.steps ? n0(a.steps.value) : '—'}</b></div></div>
   </section>
+  ${recCard(a)}
   <section class="card mac">
     <div><div class="l"><span>חלבון</span><b>${n0(g.protein)} / ${t.protein} ג' <span class="mt">${d.remaining.protein > 0 ? '· חסרים ' + n0(d.remaining.protein) : '· הושג ✓'}</span></b></div>${bar(g.protein, t.protein)}</div>
     <div><div class="l"><span>פחמימות</span><b>${n0(g.carbs)} / ${t.carbs} ג'</b></div>${bar(g.carbs, t.carbs, 'g')}</div>
