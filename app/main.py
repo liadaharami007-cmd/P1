@@ -156,7 +156,7 @@ def create_app(db: Database | None = None, agent: Agent | None = None, runner: A
         t = time.perf_counter()
         # הגנת CSRF: בקשות משנות-מצב חייבות להגיע מאותו מקור
         # חריגים מכוונים: קליטת טפסים מאתרי לקוחות (מפתח ציבורי + הגבלת קצב, בלי cookie) ו-webhooks חתומים של ספקים
-        cross_ok = request.url.path.startswith(("/api/collect/", "/api/whatsapp/webhook", "/api/billing/webhook"))
+        cross_ok = request.url.path.startswith(("/api/collect/", "/api/whatsapp/webhook", "/api/billing/webhook", "/api/fit/ingest/"))
         if request.method in ("POST", "PUT", "PATCH", "DELETE") and request.url.path.startswith("/api/") and not cross_ok:
             origin = request.headers.get("origin")
             if origin and urlparse(origin).netloc != request.headers.get("host"):
@@ -605,6 +605,10 @@ def create_app(db: Database | None = None, agent: Agent | None = None, runner: A
     # ---------------------------------------------------------------- ClientPulse OS: בקרת לקוחות לסוכנויות פרסום
     from .pulse.routes import register as register_pulse
     register_pulse(app, database)
+
+    # ---------------------------------------------------------------- MY FIT: כושר, תזונה ומעקב אישי (/fit)
+    from .fit.routes import register as register_fit
+    register_fit(app, database)
 
     # ---------------------------------------------------------------- אתרים + Smart Monitor + התראות
     @app.get("/api/sites")
