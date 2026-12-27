@@ -19,7 +19,7 @@ OFF_URL = "https://world.openfoodfacts.org/api/v2/product/{code}.json"
 
 # מילון עברית → שאילתת USDA. needs_state = חייבים לדעת מבושל/יבש כי הערכים שונים פי 2–3.
 FOODS: list[tuple[tuple[str, ...], str, bool]] = [
-    (("אורז בסמטי", "בסמטי"), "rice basmati", True),
+    (("אורז בסמטי", "בסמטי"), "rice white long-grain regular", True),
     (("אורז מלא",), "rice brown long-grain", True),
     (("אורז",), "rice white long-grain", True),
     (("חזה עוף", "חזה של עוף", "עוף"), "chicken breast meat only", True),
@@ -34,7 +34,7 @@ FOODS: list[tuple[tuple[str, ...], str, bool]] = [
     (("פסטה", "ספגטי"), "pasta", True),
     (("קוסקוס",), "couscous", True),
     (("קינואה",), "quinoa", True),
-    (("שיבולת שועל", "קוואקר"), "oats", True),
+    (("שיבולת שועל", "קוואקר"), "oats regular and quick", True),
     (("תפוח אדמה", "תפוחי אדמה"), "potato flesh and skin", True),
     (("בטטה",), "sweet potato", True),
     (("עדשים",), "lentils", True),
@@ -146,18 +146,24 @@ def usda_search(query: str, state: str | None, transport: httpx.BaseTransport | 
     q = f"{query} {STATE_EN.get(state or '', '')}".strip()
     try:
         with httpx.Client(timeout=12, transport=transport) as c:
-            r = c.get(USDA_URL, params={"api_key": usda_key(), "query": q, "pageSize": 8, "dataType": "Foundation,SR Legacy"})
+            # המפתח נשלח בכותרת X-Api-Key (נתמך ע"י api.data.gov). כשמפתח אישי שמור בסביבה, ה-proxy מחליף אותו — המפתח לא נמצא בקוד.
+            r = c.get(USDA_URL, headers={"X-Api-Key": usda_key()}, params={"query": q, "pageSize": 8, "dataType": "Foundation,SR Legacy"})
         if r.status_code == 429:
             return {"ok": False, "error": "הגעת למגבלת החיפושים של USDA לשעה (מפתח ציבורי). מפתח חינמי אישי מסיר את המגבלה", "options": []}
         r.raise_for_status()
     except httpx.HTTPError as e:
         return {"ok": False, "error": "מאגר הערכים (USDA) לא זמין כרגע — אפשר להזין מהתווית", "options": [], "detail": type(e).__name__}
+    core = [w for w in query.lower().replace(",", " ").split() if len(w) > 2][:1]  # המילה העיקרית (למשל rice) חייבת להופיע בתוצאה
     opts = []
     for f in r.json().get("foods", []):
+        if core and not all(c in (f.get("description") or "").lower() for c in core):
+            continue
         p = _per100_usda(f)
         if p:
             opts.append({"name": f.get("description", "").title(), "per100": p, "source": "USDA FoodData Central",
                          "source_ref": f"fdc:{f.get('fdcId')}", "data_type": f.get("dataType")})
+    if not opts and state:  # אין התאמה עם מילת ההכנה — חיפוש שני בלי מילת ההכנה (התוצאות עדיין מסוננות לפי המזון)
+        return usda_search(query, None, transport)
     # עדיפות לתוצאה שתואמת את מצב ההכנה שביקשת
     if state:
         words = {"cooked": ("cooked", "boiled"), "roasted": ("roasted", "grilled", "baked"), "fried": ("fried",), "raw": ("raw", "dry", "uncooked")}[state]
