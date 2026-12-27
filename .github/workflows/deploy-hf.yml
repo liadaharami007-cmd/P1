@@ -5,7 +5,7 @@ name: Deploy to Hugging Face Space
 on:
   workflow_dispatch:
   push:
-    branches: [claude/p1-ai-initial-setup-2jx3ei]
+    branches: [claude/p1-ai-initial-setup-2jx3ei, claude/affectionate-faraday-wg6t1c]
 jobs:
   deploy:
     if: ${{ vars.HF_SPACE != '' }}

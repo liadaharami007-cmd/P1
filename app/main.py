@@ -130,7 +130,12 @@ def integrations(ai_ready: bool) -> list[dict]:
 
 def create_app(db: Database | None = None, agent: Agent | None = None, runner: AuditRunner | None = None) -> FastAPI:
     setup_logging()
+    if db is None:  # Hugging Face: שחזור בסיס הנתונים מהגיבוי לפני הפתיחה, וגיבוי תקופתי (רק כשמוגדר)
+        from . import hfsync
+        hfsync.restore(Path(config.DB_PATH))
     database = db or Database(config.DB_PATH)
+    if db is None:
+        hfsync.start(Path(config.DB_PATH))
     the_runner = runner or AuditRunner(database, allow_private=config.DEV_ALLOW_PRIVATE_TARGETS)
 
     @asynccontextmanager
