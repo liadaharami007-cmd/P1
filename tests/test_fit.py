@@ -222,3 +222,21 @@ def test_coach_uses_real_data(make_client):
     food = c.post("/api/fit/coach", json={"q": "מה כדאי לי לאכול עכשיו?"}).json()
     assert "קוטג'" in food["answer"]  # מציע מזון שאתה באמת אוכל ועשיר בחלבון
     assert len(c.get("/api/fit/coach").json()["messages"]) == 8  # ההיסטוריה נשמרת
+
+
+def test_manual_activity_series_and_last_performance(make_client):
+    c = _login(make_client, "act@me.co")
+    assert c.post("/api/fit/activity", json={"kind": "recovery", "value": 72}).status_code == 200
+    assert c.post("/api/fit/activity", json={"kind": "sleep", "value": 7.2}).status_code == 200
+    assert c.post("/api/fit/activity", json={"kind": "recovery", "value": 140}).status_code == 422  # מעבר לטווח
+    assert c.post("/api/fit/activity", json={"kind": "bogus", "value": 1}).status_code == 422
+    a = c.get(f"/api/fit/day?day={TODAY}").json()["activity"]
+    assert a["recovery"]["value"] == 72 and a["recovery"]["source"] == "manual"
+    pts = c.get("/api/fit/series?kind=recovery&days=30").json()["points"]
+    assert [(p["d"], p["v"]) for p in pts] == [(TODAY, 72)]
+    assert c.post("/api/fit/activity", json={"kind": "recovery", "value": None}).status_code == 200  # ערך ריק = מחיקה
+    assert not c.get(f"/api/fit/day?day={TODAY}").json()["activity"].get("recovery")
+    w = c.post("/api/fit/workouts", json={"title": "חזה", "day": TODAY, "sets": [{"exercise": "לחיצת חזה", "weight": 40, "reps": 10}]}).json()
+    last = c.get("/api/fit/workouts").json()["last"]
+    assert last["לחיצת חזה"]["sets"][0]["weight"] == 40
+    assert "לחיצת חזה" not in c.get(f"/api/fit/workouts?exclude={w['id']}").json()["last"]  # בעריכה לא משווים לעצמו

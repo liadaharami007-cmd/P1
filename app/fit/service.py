@@ -264,7 +264,7 @@ def activity(db: Database, uid: str, day: str) -> dict:
             ws.append({"source": a["source"], "ref": a["ext_id"], "title": m.get("title") or "אימון", "start": a["start"], "end": a["end"],
                        "minutes": _minutes(a["start"], a["end"]), "kcal": a["value"], "avg_hr": m.get("avg_hr")})
     ws = calc.dedupe_workouts(ws, pr.get("workout", ["whoop", "apple", "manual"]))
-    extra = {k: pick(k) for k in ("resting_hr", "sleep", "recovery", "strain")}
+    extra = {k: pick(k) for k in ("resting_hr", "sleep", "recovery", "strain", "hrv")}
     return {"steps": steps, "active_kcal": act_kcal, "workouts": ws, **extra}
 
 
@@ -346,3 +346,72 @@ def export_all(db: Database, uid: str) -> dict:
             "activity": rows(db, "SELECT source, kind, day, start, end, value, meta_json FROM fit_activity WHERE user_id=? ORDER BY day", (uid,)),
             "foods": rows(db, "SELECT name, brand, state, per100_json, source, source_ref, uses, favorite FROM fit_foods WHERE user_id=?", (uid,)),
             "coach": rows(db, "SELECT role, text, created_at FROM fit_chat WHERE user_id=? ORDER BY id", (uid,))}
+
+
+# ------------------------------------------------------------------ הזנה ידנית של פעילות/התאוששות + סדרות לגרפים
+AKINDS = {"steps": "צעדים", "active_kcal": "קלוריות פעילות", "sleep": "שעות שינה", "recovery": "התאוששות %", "strain": "Strain",
+          "resting_hr": "דופק במנוחה", "hrv": "HRV", "weight": "משקל"}
+ALIMITS = {"steps": (0, 100000), "active_kcal": (0, 6000), "sleep": (0, 16), "recovery": (0, 100), "strain": (0, 21),
+           "resting_hr": (25, 150), "hrv": (5, 300), "weight": (30, 300)}
+
+
+def add_activity(db: Database, uid: str, kind: str, value: float | None, day: str | None) -> dict:
+    """נתון שהמשתמש הזין בעצמו (מקור manual — תמיד אחרון בעדיפות מול WHOOP / Apple). value ריק = מחיקת ההזנה."""
+    if kind not in AKINDS:
+        raise ValueError("סוג נתון לא מוכר")
+    day = day or today()
+    if value is None:
+        exe(db, "DELETE FROM fit_activity WHERE user_id=? AND source='manual' AND kind=? AND day=?", (uid, kind, day))
+        return {"ok": True, "removed": True}
+    lo, hi = ALIMITS[kind]
+    if not lo <= float(value) <= hi:
+        raise ValueError(f"{AKINDS[kind]}: ערך לא הגיוני ({lo}–{hi})")
+    from .health import upsert_activity
+    upsert_activity(db, uid, "manual", kind, day, float(value), f"{kind}:{day}")
+    return {"ok": True}
+
+
+def series(db: Database, uid: str, kind: str, days: int = 30) -> list[dict]:
+    """נקודות לגרף — רק ימים שיש בהם נתון אמיתי."""
+    days = max(1, min(400, int(days or 30)))
+    frm = (date.today() - timedelta(days=days - 1)).isoformat()
+    if kind == "weight":
+        pts: dict[str, float] = {}
+        for m in measures(db, uid):
+            if m.get("weight") and m["day"] >= frm:
+                pts[m["day"]] = float(m["weight"])
+        for a in rows(db, "SELECT day, value FROM fit_activity WHERE user_id=? AND kind='weight' AND day>=?", (uid, frm)):
+            pts.setdefault(a["day"], a["value"])
+        return [{"d": d, "v": pts[d]} for d in sorted(pts)]
+    if kind in calc.MACROS:
+        ds = [r["day"] for r in rows(db, "SELECT DISTINCT day FROM fit_meals WHERE user_id=? AND day>=? ORDER BY day", (uid, frm))]
+        return [x for x in ({"d": d, "v": intake(db, uid, d)[kind]} for d in ds) if x["v"] > 0]
+    if kind == "volume":
+        by: dict[str, float] = {}
+        for w in workouts_of(db, uid, None, 100000):
+            if w["day"] >= frm:
+                by[w["day"]] = by.get(w["day"], 0) + w["volume"]
+        return [{"d": d, "v": by[d]} for d in sorted(by)]
+    if kind == "tdee":
+        ds = {r["day"] for r in rows(db, "SELECT day FROM fit_activity WHERE user_id=? AND day>=? UNION SELECT day FROM fit_meals WHERE user_id=? AND day>=?", (uid, frm, uid, frm))}
+        return [x for x in ({"d": d, "v": day_summary(db, uid, d)["energy"]["tdee"]} for d in sorted(ds)) if x["v"]]
+    out = []
+    for r in rows(db, "SELECT DISTINCT day FROM fit_activity WHERE user_id=? AND kind=? AND day>=? ORDER BY day", (uid, kind, frm)):
+        a = activity(db, uid, r["day"]).get(kind)
+        if a and a.get("value") is not None:
+            out.append({"d": r["day"], "v": a["value"], "src": a["source"]})
+    return out
+
+
+def last_performance(db: Database, uid: str, exclude: int | None = None) -> dict:
+    """הביצוע האחרון בכל תרגיל — לאימון חי ("בפעם הקודמת: 40×10, 40×9")."""
+    out: dict[str, dict] = {}
+    for w in workouts_of(db, uid, None, 400):
+        if w["id"] == exclude:
+            continue
+        seen: dict[str, list] = {}
+        for st in w["sets"]:
+            seen.setdefault(st["exercise"], []).append({"weight": st["weight"], "reps": st["reps"]})
+        for ex, sets in seen.items():
+            out.setdefault(ex, {"day": w["day"], "sets": sets})
+    return out

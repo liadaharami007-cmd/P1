@@ -286,6 +286,8 @@ def whoop_sync(db: Database, uid: str, days: int = 14, transport: httpx.BaseTran
                                 meta={"hrv": sc.get("hrv_rmssd_milli"), "rhr": sc.get("resting_heart_rate")})
                 if sc.get("resting_heart_rate"):
                     upsert_activity(db, uid, "whoop", "resting_hr", d, sc["resting_heart_rate"], f"rhr:{rc.get('cycle_id')}")
+                if sc.get("hrv_rmssd_milli"):
+                    upsert_activity(db, uid, "whoop", "hrv", d, round(sc["hrv_rmssd_milli"], 1), f"hrv:{rc.get('cycle_id')}")
                 counts["recovery"] += 1
             for sl in _pages(c, tok, "/v2/activity/sleep", start):
                 sc = sl.get("score") or {}

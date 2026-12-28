@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>MY FIT</title>
-<meta name="theme-color" content="#F7F9FC">
+<meta name="theme-color" content="#F3F5FA">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -12,18 +12,19 @@
 <link rel="manifest" href="/fit/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/static/fit/icon-180.png">
 <link rel="icon" href="/static/fit/icon-192.png">
-<link rel="stylesheet" href="/static/fit/fit.css">
+<link rel="stylesheet" href="/static/fit/fit.css?v=2">
 </head>
 <body>
 <div id="splash" class="splash"><div class="logo">MY<b>FIT</b></div></div>
 <main id="app" class="app"></main>
-<nav id="tabs" class="tabs" hidden>
+<nav id="tabs" class="tabs" hidden aria-label="ניווט ראשי">
   <a href="#/home" data-tab="home"><svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg><span>בית</span></a>
   <a href="#/food" data-tab="food"><svg viewBox="0 0 24 24"><path d="M7 3v8a2 2 0 0 0 2 2v8M11 3v6M5 3v6M17 3c-2 0-3 3-3 6s1 4 3 4v8"/></svg><span>תזונה</span></a>
   <a href="#/train" data-tab="train"><svg viewBox="0 0 24 24"><path d="M6 7v10M18 7v10M3 10v4M21 10v4M6 12h12"/></svg><span>אימונים</span></a>
+  <a href="#/body" data-tab="body"><svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/><path d="M7.5 11.5h2.5l1-2 2 4 1-2h2.5"/></svg><span>גוף</span></a>
   <a href="#/coach" data-tab="coach"><svg viewBox="0 0 24 24"><path d="M12 3l1.8 4.6L18 9l-4.2 1.4L12 15l-1.8-4.6L6 9l4.2-1.4zM18.5 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></svg><span>Coach</span></a>
 </nav>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
-<script type="module" src="/static/fit/fit.js"></script>
+<script type="module" src="/static/fit/fit.js?v=2"></script>
 </body>
 </html>

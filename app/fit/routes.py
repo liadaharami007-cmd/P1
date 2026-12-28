@@ -30,6 +30,12 @@ class ProfileIn(BaseModel):
     source_priority: dict[str, list[str]] | None = None
 
 
+class ActivityIn(BaseModel):
+    kind: str = Field(max_length=20)
+    value: float | None = None
+    day: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
 class TextIn(BaseModel):
     text: str = Field(..., min_length=1, max_length=1000)
 
@@ -157,6 +163,17 @@ def register(app: FastAPI, db: Database) -> None:
     def period(ctx: Ctx = Depends(current)):
         return S.period_summary(db, U(ctx))
 
+    @app.post("/api/fit/activity")
+    def add_activity(body: ActivityIn, ctx: Ctx = Depends(current)):
+        try:
+            return S.add_activity(db, U(ctx), body.kind, body.value, body.day)
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from e
+
+    @app.get("/api/fit/series")
+    def series(kind: str, days: int = 30, ctx: Ctx = Depends(current)):
+        return {"kind": kind, "points": S.series(db, U(ctx), kind, days)}
+
     @app.get("/api/fit/history")
     def history(day: str, ctx: Ctx = Depends(current)):
         return S.history(db, U(ctx), day)
@@ -251,10 +268,10 @@ def register(app: FastAPI, db: Database) -> None:
 
     # ---------------------------------------------------------------- אימונים
     @app.get("/api/fit/workouts")
-    def workouts(ctx: Ctx = Depends(current)):
+    def workouts(exclude: int | None = None, ctx: Ctx = Depends(current)):
         uid = U(ctx)
         ex = sorted({r["exercise"] for r in store.rows(db, "SELECT DISTINCT s.exercise FROM fit_sets s JOIN fit_workouts w ON w.id=s.workout_id WHERE w.user_id=?", (uid,))})
-        return {"workouts": S.workouts_of(db, uid, None, 60), "exercises": ex}
+        return {"workouts": S.workouts_of(db, uid, None, 60), "exercises": ex, "last": S.last_performance(db, uid, exclude)}
 
     @app.post("/api/fit/workouts", status_code=201)
     def add_workout(body: WorkoutIn, ctx: Ctx = Depends(current)):
