@@ -1,6 +1,6 @@
-// MY FIT — כושר, תזונה והתאוששות (PWA).
-// שני מצבים עם אותו ממשק: מקומי (window.MYFIT_LOCAL — הכל נשמר באייפון, local.js) או שרת (API של P1 עם התחברות).
-const LOCAL = !!window.MYFIT_LOCAL;
+// MY FIT — כושר, תזונה ומעקב משקל (PWA).
+// רצה כולה בדפדפן (local.js): בתוך Claude — נשמר בענן הפרטי של המשתמש (cloud.js); מחוץ ל-Claude — במכשיר. ערכי תזונה מטבלת USDA מובנית (foods-db.js).
+const LOCAL = true; // MY FIT רצה כולה בדפדפן: שמירה בענן הפרטי (בתוך Claude) או במכשיר. בלי שרת ובלי שירותים חיצוניים
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const app = $('#app');
@@ -20,13 +20,12 @@ const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const S = { me: null, day: todayISO(), draft: null, coachBusy: false };
 const STATE_HE = { cooked: 'מבושל', roasted: 'צלוי / אפוי', fried: 'מטוגן', raw: 'יבש / לא מבושל' };
 const SLOT_HE = { breakfast: 'בוקר', lunch: 'צהריים', dinner: 'ערב', snack: 'נשנוש' };
-const SRC_HE = { whoop: 'WHOOP', apple: 'Apple Health', manual: 'הזנה ידנית' };
+const WD = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
 const GROUPS = ['חזה', 'גב', 'כתפיים', 'יד קדמית', 'יד אחורית', 'רגליים', 'ישבן', 'בטן', 'כל הגוף'];
 const COMMON_EX = ['לחיצת חזה', 'לחיצת חזה בשיפוע', 'פרפר', 'מתח', 'משיכת פולי עליון', 'חתירה בכבל', 'חתירה במוט', 'לחיצת כתפיים', 'הרחקה לצדדים', 'כפיפת מרפק', 'פשיטת מרפק בכבל', 'סקוואט', 'לחיצת רגליים', 'דדליפט רומני', 'פשיטת ברכיים', 'כפיפת ברכיים', 'מכרעים', 'פלאנק'];
 const MET = {
-  weight: ['משקל', 'ק"ג', 'var(--ink2)'], kcal: ['קלוריות', 'קק"ל', 'var(--kcal)'], protein: ['חלבון', "ג'", 'var(--prot)'], tdee: ['הוצאה משוערת', 'קק"ל', 'var(--carb)'],
-  steps: ['צעדים', '', 'var(--kcal)'], recovery: ['התאוששות', '%', 'var(--good)'], sleep: ['שינה', 'שעות', 'var(--sleep)'], strain: ['Strain', '', 'var(--carb)'],
-  resting_hr: ['דופק במנוחה', 'bpm', 'var(--fat)'], hrv: ['HRV', 'ms', 'var(--prot)'], volume: ['נפח אימונים', 'ק"ג', 'var(--ink2)'],
+  weight: ['משקל', 'ק"ג', 'var(--ink2)'], kcal: ['קלוריות', 'קק"ל', 'var(--kcal)'], protein: ['חלבון', "ג'", 'var(--prot)'], carbs: ['פחמימות', "ג'", 'var(--carb)'], fat: ['שומן', "ג'", 'var(--fat)'],
+  volume: ['נפח אימונים', 'ק"ג', 'var(--ink2)'], belly: ['היקף בטן', 'ס"מ', 'var(--kcal)'], waist: ['היקף מותניים', 'ס"מ', 'var(--prot)'], tdee: ['הוצאה משוערת', 'קק"ל', 'var(--carb)'],
 };
 const RANGES = [[7, 'שבוע'], [30, 'חודש'], [90, '3 ח׳'], [180, 'חצי שנה'], [365, 'שנה']];
 
@@ -42,6 +41,8 @@ const ICONS = {
   edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>', star: '<path d="M12 3.5l2.6 5.3 5.9.9-4.2 4.1 1 5.8L12 16.9l-5.3 2.7 1-5.8L3.5 9.7l5.9-.9z"/>',
   chart: '<path d="M4 19V5M4 19h16M8 15l3-4 3 2 5-6"/>', cal: '<rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/>', db: '<ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>',
   link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>', phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
+  cloud: '<path d="M7 18h10a4 4 0 0 0 .6-8 6 6 0 0 0-11.4 1.5A3.3 3.3 0 0 0 7 18z"/>', scale: '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 9.5a4 4 0 0 1 6 0l-2 2.5"/>',
+  ruler: '<path d="M4 16 16 4l4 4L8 20z"/><path d="M8 12l2 2M11 9l1.5 1.5M14 6l2 2"/>', list: '<path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>', play: '<path d="M7 5v14l12-7z"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/>', out: '<path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/>', img: '<rect x="3.5" y="5" width="17" height="14" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="M20 16l-5-5-8 8"/>',
 };
 const ic = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
@@ -69,6 +70,16 @@ function sheet(title, html, onMount) {
   onMount?.($('.sheet-b', el), close);
   return close;
 }
+function confirmSheet(text, yes = 'אישור', danger = true) {
+  return new Promise((res) => {
+    let done = false;
+    const close = sheet('לאשר?', `<p class="cf-t">${esc(text)}</p><div class="grid2"><button class="btn sec" data-close>ביטול</button><button class="btn ${danger ? 'danger' : 'pri'}" id="cfYes">${esc(yes)}</button></div>`, (el, cl) => {
+      $('#cfYes', el).onclick = () => { done = true; cl(); res(true); };
+    });
+    const t = setInterval(() => { if (!document.querySelector('#cfYes')) { clearInterval(t); if (!done) res(false); } }, 300);
+    void close;
+  });
+}
 function countUp(root = app) {
   $$('[data-count]', root).forEach((el) => {
     const to = +el.dataset.count;
@@ -82,50 +93,8 @@ function countUp(root = app) {
 // ---------------------------------------------------------------- תקשורת: מנוע מקומי או שרת (+ תור בלי רשת במצב שרת)
 let _local = null;
 async function api(url, opt = {}) {
-  if (LOCAL) {
-    _local ||= await import('./local.js');
-    try { return await _local.handle(url, { method: opt.method || 'GET', body: opt.body }); } catch (e) { toast(e.detail || 'שגיאה'); throw e; }
-  }
-  const o = { method: opt.method || 'GET', headers: {}, credentials: 'same-origin' };
-  if (opt.body !== undefined) { if (opt.raw) o.body = opt.body; else { o.body = JSON.stringify(opt.body); o.headers['Content-Type'] = 'application/json'; } }
-  let r;
-  try { r = await fetch(url, o); } catch (e) {
-    if (opt.queue) { queuePush(url, o.method, opt.body); toast('אין רשת — נשמר במכשיר ויישלח כשהרשת תחזור'); return { queued: true }; }
-    toast('אין חיבור לשרת. נסו שוב בעוד רגע'); throw e;
-  }
-  if (r.status === 401) { showAuth(); throw new Error('auth'); }
-  const data = (r.headers.get('content-type') || '').includes('json') ? await r.json() : await r.text();
-  if (!r.ok) { const d = data && data.detail; toast(typeof d === 'string' ? d : Array.isArray(d) ? 'יש שדה לא תקין: ' + (d[0]?.loc?.slice(-1)[0] || '') : 'שגיאה'); throw new Error(String(r.status)); }
-  return data;
-}
-const QK = 'myfit.queue';
-function queuePush(url, method, body) { try { const q = JSON.parse(localStorage.getItem(QK) || '[]'); q.push({ url, method, body, t: Date.now() }); localStorage.setItem(QK, JSON.stringify(q)); } catch { /* */ } }
-async function queueFlush() {
-  if (LOCAL) return;
-  let q; try { q = JSON.parse(localStorage.getItem(QK) || '[]'); } catch { return; }
-  if (!q.length) return;
-  const rest = [];
-  for (const it of q) { try { const r = await fetch(it.url, { method: it.method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(it.body), credentials: 'same-origin' }); if (!r.ok && r.status >= 500) rest.push(it); } catch { rest.push(it); } }
-  localStorage.setItem(QK, JSON.stringify(rest));
-  if (q.length > rest.length) { toast(`נשלחו ${q.length - rest.length} רשומות ששמרת בלי רשת`); render(); }
-}
-window.addEventListener('online', queueFlush);
-
-// ---------------------------------------------------------------- התחברות (מצב שרת בלבד)
-function showAuth(mode = 'login') {
-  $('#tabs').hidden = true; $('#splash').classList.add('out');
-  app.innerHTML = `<div class="auth"><div class="logo">MY<b>FIT</b></div><p class="tag">כושר · תזונה · התאוששות</p>
-  <div class="card"><div class="seg"><button class="${mode === 'login' ? 'on' : ''}" data-a="authMode" data-v="login">כניסה</button><button class="${mode === 'reg' ? 'on' : ''}" data-a="authMode" data-v="reg">חשבון חדש</button></div>
-  <form id="authF">${mode === 'reg' ? '<label class="f">שם<input class="inp" name="name" required maxlength="60"></label>' : ''}
-  <label class="f">אימייל<input class="inp" name="email" type="email" required autocomplete="email"></label>
-  <label class="f">סיסמה<input class="inp" name="password" type="password" required minlength="10" autocomplete="${mode === 'reg' ? 'new-password' : 'current-password'}"></label>
-  <button class="btn pri wide" style="margin-top:14px">${mode === 'reg' ? 'יצירת חשבון' : 'כניסה'}</button></form></div>
-  <p class="mt center">הנתונים נשמרים בשרת באופן קבוע ומאובטח.</p></div>`;
-  $('#authF').onsubmit = async (e) => {
-    e.preventDefault(); const f = Object.fromEntries(new FormData(e.target));
-    const body = mode === 'reg' ? { ...f, account_name: (f.name || 'MY FIT') + ' · MY FIT' } : f;
-    try { await api(mode === 'reg' ? '/api/auth/register' : '/api/auth/login', { method: 'POST', body }); await boot(); } catch { /* ההודעה הוצגה */ }
-  };
+  _local ||= await import('./local.js');
+  try { return await _local.handle(url, { method: opt.method || 'GET', body: opt.body }); } catch (e) { if (!opt.silent) toast(e.detail || 'שגיאה'); throw e; }
 }
 
 // ---------------------------------------------------------------- רכיבים גרפיים
@@ -140,14 +109,7 @@ const DEFS = `<svg width="0" height="0" style="position:absolute" aria-hidden="t
   <linearGradient id="gC" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFD98A"/><stop offset="1" stop-color="#F59E0B"/></linearGradient>
   <linearGradient id="gF" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFB0A8"/><stop offset="1" stop-color="#F0645A"/></linearGradient>
   <linearGradient id="gOver" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFB86B"/><stop offset="1" stop-color="#F0645A"/></linearGradient></defs></svg>`;
-const recColor = (v) => (v >= 67 ? 'var(--good)' : v >= 34 ? 'var(--warn)' : 'var(--bad)');
-function gauge(v) {
-  const L = Math.PI * 80, p = v == null ? 0 : Math.max(0, Math.min(1, v / 100));
-  return `<svg class="gauge" viewBox="0 0 200 112" aria-hidden="true"><path d="M20 100a80 80 0 0 1 160 0" fill="none" stroke="var(--line)" stroke-width="14" stroke-linecap="round"/>
-    ${v == null ? '' : `<path class="arc" d="M20 100a80 80 0 0 1 160 0" fill="none" stroke="${recColor(v)}" stroke-width="14" stroke-linecap="round" stroke-dasharray="${L}" stroke-dashoffset="${L * (1 - p)}" style="--c:${L}"/>`}</svg>`;
-}
-// גרף שטח: מיקום לפי תאריך אמיתי (ימים בלי נתון לא "ממציאים"), נקודה אחרונה מודגשת, נגיעה מציגה ערך
-function areaChart(pts, kind, { h = 170 } = {}) {
+function areaChart(pts, kind, { h = 170, mini = false } = {}) {
   const [label, unit, color] = MET[kind] || ['', '', 'var(--kcal)'];
   if (!pts || pts.length < 2) return `<div class="chart-empty">${ic('chart')}<b>עוד אין מספיק נתונים לגרף</b><span>${pts?.length === 1 ? `יש נקודה אחת (${n1(pts[0].v)} ${unit}, ${shortDate(pts[0].d)}). ` : ''}צריך לפחות שני ימים עם ${esc(label)}.</span></div>`;
   const W = 340, top = 22, bot = 24, ts = pts.map((p) => +new Date(p.d + 'T12:00:00')), t0 = ts[0], t1 = ts.at(-1) === t0 ? t0 + 864e5 : ts.at(-1);
@@ -161,6 +123,8 @@ function areaChart(pts, kind, { h = 170 } = {}) {
   }
   const id = 'g' + Math.random().toString(36).slice(2, 8), last = xy.at(-1);
   const data = esc(JSON.stringify(pts.map((p, i) => [+xy[i][0].toFixed(1), +xy[i][1].toFixed(1), p.d, p.v])));
+  if (mini) return `<div class="chart mini"><svg viewBox="0 0 ${W} ${h}" aria-hidden="true" style="color:${color}"><defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="currentColor" stop-opacity=".22"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>
+    <path d="${d} L${last[0].toFixed(1)},${h - bot} L${xy[0][0].toFixed(1)},${h - bot} Z" fill="url(#${id})" class="area"/><path d="${d}" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" pathLength="1" class="line"/><circle cx="${last[0]}" cy="${last[1]}" r="4" fill="currentColor"/></svg></div>`;
   return `<div class="chart" data-pts="${data}" data-unit="${esc(unit)}"><div class="readout"><b>${n1(pts.at(-1).v)}</b> <span>${esc(unit)} · ${heDate(pts.at(-1).d, { day: 'numeric', month: 'short' })}</span></div>
     <svg viewBox="0 0 ${W} ${h}" role="img" aria-label="גרף ${esc(label)}" style="color:${color}"><defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="currentColor" stop-opacity=".26"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>
     <line x1="10" x2="${W - 10}" y1="${Y(hi0)}" y2="${Y(hi0)}" class="gl"/><line x1="10" x2="${W - 10}" y1="${Y(lo0)}" y2="${Y(lo0)}" class="gl"/>
@@ -191,58 +155,34 @@ const gearBtn = `<a class="ib" href="#/more" aria-label="הגדרות ועוד">
 const fmtDur = (s) => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), ss = s % 60; return h ? `${h}:${pad(m)}:${pad(ss)}` : `${m}:${pad(ss)}`; };
 const pill = (trend) => `<span class="pill ${trend === 'משתפר' ? 'g' : trend === 'תקוע' ? 'a' : 'm'}">${esc(trend)}</span>`;
 
-// ---------------------------------------------------------------- הזנה ידנית של גוף ופעילות (כשאין WHOOP / Apple אוטומטי)
-const AFIELDS = [['recovery', 'התאוששות', '%', '0–100', 1], ['sleep', 'שינה', 'שעות', 'למשל 7.5', 0.1], ['strain', 'Strain', '', '0–21', 0.1], ['resting_hr', 'דופק במנוחה', 'bpm', '', 1],
-  ['hrv', 'HRV', 'ms', '', 1], ['steps', 'צעדים', '', '', 1], ['active_kcal', 'קלוריות פעילות', 'קק"ל', 'מהשעון', 1]];
-async function manualSheet(day, only = null) {
-  const d = await api('/api/fit/day?day=' + day), a = d.activity;
-  const fields = AFIELDS.filter((f) => !only || only.includes(f[0]));
-  sheet(`נתוני גוף · ${day === todayISO() ? 'היום' : heDate(day)}`, `<form id="mF"><div class="grid2">${fields.map(([k, l, u, ph, st]) => {
-    const cur = a[k], own = cur && cur.source === 'manual';
-    return `<label class="f">${l}${u ? ` <small>(${u})</small>` : ''}<input class="inp" name="${k}" type="number" inputmode="decimal" step="${st}" placeholder="${ph}" value="${own ? cur.value : ''}" ${cur && !own ? 'disabled' : ''}>
-      ${cur && !own ? `<small class="mt">מתקבל מ-${SRC_HE[cur.source]}: ${n1(cur.value)}</small>` : ''}</label>`;
-  }).join('')}</div>
-    <p class="mt">מעתיקים מהאפליקציה של WHOOP או מהשעון. שדה ריק לא נשמר. נתון ממקור מחובר תמיד גובר על הזנה ידנית.</p>
-    <button class="btn pri wide">שמירה</button></form>`, (b, close) => {
-    $('#mF', b).onsubmit = async (e) => {
-      e.preventDefault();
-      const f = new FormData(e.target);
-      try {
-        for (const [k] of fields) {
-          if (!f.has(k)) continue;
-          const v = String(f.get(k)).trim(), cur = a[k], own = cur && cur.source === 'manual';
-          if (v === '' && !own) continue;
-          if (own && String(cur.value) === v) continue;
-          await api('/api/fit/activity', { method: 'POST', body: { kind: k, value: v === '' ? null : +v, day } });
-        }
-        close(); celebrate('נשמר'); render();
-      } catch { /* ההודעה הוצגה */ }
-    };
-  });
-}
-
 // ---------------------------------------------------------------- בית — מרכז שליטה
-function tile(k, lab, icon, a, fmt, unit) {
-  const x = a[k];
-  return `<button class="tile ${x ? '' : 'empty'}" data-a="${x ? 'go' : 'manual'}" data-v="${x ? '#/body' : k}">
-    <span class="tl">${ic(icon)}${lab}</span>${x ? `<b>${fmt(x.value)}<small>${unit}</small></b><span class="src">${SRC_HE[x.source] || esc(x.source)}</span>` : '<b class="none">—</b><span class="src add">+ הזנה</span>'}</button>`;
+const NEXT_GO = { meal: ['go', '#/food?add=1', 'food'], train: ['startToday', '', 'dumbbell'], protein: ['go', '#/food?add=1', 'food'], weigh: ['weigh', '', 'scale'], measure: ['go', '#/body?t=measures', 'ruler'], done: ['', '', 'check'] };
+const signed = (v, u = '') => (v == null ? '—' : `<bdi dir="ltr">${v > 0 ? '+' : v < 0 ? '−' : ''}${n1(Math.abs(v))}</bdi>${u}`);
+const TREND_HE = { down: ['במגמת ירידה', 'g'], flat: ['יציב', 'm'], up: ['במגמת עלייה', 'a'] };
+function weightCard(wi, pts) {
+  if (!wi) return `<section class="card wcard empty-w"><div class="row"><div class="grow"><h2>מעקב משקל</h2><p class="mt">עוד אין שקילה. שקילת בוקר, 3–4 פעמים בשבוע — ונראה את המגמה האמיתית.</p></div><button class="btn pri sm" data-a="weigh">${ic('plus')}שקילה</button></div></section>`;
+  const tr = TREND_HE[wi.trend];
+  return `<section class="card wcard"><div class="row"><h2 class="grow">מעקב משקל</h2>${tr ? `<span class="pill ${tr[1]}">${tr[0]}</span>` : '<span class="pill m">אוסף נתונים</span>'}</div>
+    <div class="wrow"><div class="wbig"><b data-count1="${wi.latest.kg}">${n1(wi.latest.kg)}</b><span>ק"ג · ${wi.latest.day === todayISO() ? 'היום' : shortDate(wi.latest.day)}</span></div>
+      <div class="wkv"><div><span>מההתחלה</span><b class="${wi.total < 0 ? 'dn' : wi.total > 0 ? 'upx' : ''}">${signed(wi.total)}</b></div><div><span>ממוצע שבועי</span><b>${wi.avg7 != null ? n1(wi.avg7) : '—'}</b></div><div><span>מול שבוע שעבר</span><b class="${wi.week_change < 0 ? 'dn' : wi.week_change > 0 ? 'upx' : ''}">${signed(wi.week_change)}</b></div></div></div>
+    ${pts.length >= 2 ? areaChart(pts, 'weight', { h: 90, mini: true }) : ''}
+    <div class="row"><button class="btn ghost sm" data-a="weigh">${ic('plus')}שקילה</button><a class="link" href="#/body">כל ההתקדמות</a></div></section>`;
 }
 async function viewHome() {
-  const [d, wk] = await Promise.all([api('/api/fit/day?day=' + S.day), api('/api/fit/workouts')]);
-  const t = d.targets, g = d.intake, e = d.energy, a = d.activity, tgt = d.target_kcal, left = tgt - g.kcal, over = g.kcal > t.kcal_max;
+  const [d, wk, ws] = await Promise.all([api('/api/fit/day?day=' + S.day), api('/api/fit/workouts'), api('/api/fit/series?kind=weight&days=60')]);
+  const t = d.targets, g = d.intake, e = d.energy, tgt = d.target_kcal, left = tgt - g.kcal, over = g.kcal > t.kcal_max;
   const hour = new Date().getHours(), hi = hour < 5 ? 'לילה טוב' : hour < 12 ? 'בוקר טוב' : hour < 18 ? 'צהריים טובים' : 'ערב טוב';
-  const isToday = S.day === todayISO(), lastW = wk.workouts[0];
-  const weekN = wk.workouts.filter((w) => w.day > shift(todayISO(), -7)).length, wpw = S.me.profile.workouts_per_week || 4;
-  const whoopOn = S.me.sources?.whoop?.status === 'connected';
-  const sync = whoopOn ? `<span class="chip ok">${ic('link')}WHOOP מחובר</span>` : LOCAL ? `<span class="chip">${ic('phone')}נשמר באייפון</span>` : '<span class="chip">WHOOP לא מחובר</span>';
+  const isToday = S.day === todayISO(), lastW = wk.workouts[0], p = S.me.profile;
+  const weekN = wk.workouts.filter((w) => w.day > shift(todayISO(), -7)).length, wpw = p.workouts_per_week || 4;
+  const st = S.me.storage || {};
+  const store = st.cloud ? `<span class="chip ok">${ic('cloud')}נשמר בענן</span>` : `<span class="chip">${ic('phone')}נשמר במכשיר</span>`;
   const mini = (lab, v, max, grad, col) => `<div class="mini"><div class="mr">${ringSVG({ size: 64, stroke: 7, p: v / max, grad })}<i style="color:${col}">${Math.min(999, Math.round(v / max * 100))}%</i></div>
-    <b><span data-count="${Math.round(v)}">0</span><small>/${max}ג'</small></b><span>${lab}</span></div>`;
-  const rec = a.recovery;
-  const insight = rec ? (rec.value >= 67 ? 'התאוששות טובה — יום מתאים לאימון מלא.' : rec.value >= 34 ? 'התאוששות בינונית — אפשר להתאמן, בלי לדחוף לשיא.' : 'התאוששות נמוכה — יום קל או מנוחה יעזרו לגוף.') : '';
-  const parts = [d.summary, insight, isToday && !d.trained && weekN < wpw ? `השבוע ${weekN} מתוך ${wpw} אימונים.` : ''].filter(Boolean);
+    <b><span data-count="${Math.round(v)}">0</span><small>/${max}ג'</small></b><span>${lab}</span><em>${v < max ? `נשארו ${n0(max - v)}` : 'הושלם ✓'}</em></div>`;
+  const train = d.day_type === 'training';
   const eTot = (e.bmr || 0) + (e.neat || 0) + (e.eat || 0) + (e.tef || 0);
   app.innerHTML = `${top(`${hi}${S.me.user.name ? ', ' + esc(S.me.user.name) : ''}`, heDate(S.day), gearBtn)}
-  <div class="chips-row">${sync}${d.trained ? `<span class="chip ok">${ic('check')}אימון בוצע</span>` : ''}${isToday ? '' : '<button class="chip pri" data-a="goToday">חזרה להיום</button>'}</div>
+  <div class="chips-row"><span class="chip ${train ? 'tr' : 'rs'}">${ic(train ? 'dumbbell' : 'moon')}${train ? 'יום אימון' : 'יום מנוחה'}</span>${d.trained ? `<span class="chip ok">${ic('check')}אימון בוצע</span>` : ''}${store}${isToday ? '' : '<button class="chip pri" data-a="goToday">חזרה להיום</button>'}</div>
+  ${st.note ? `<p class="warnline">${esc(st.note)}</p>` : ''}
   <section class="hero">
     <div class="hero-ring">${ringSVG({ size: 212, stroke: 18, p: g.kcal / tgt, grad: over ? 'gOver' : 'gK' })}
       <div class="hc"><span class="k">${left >= 0 ? 'נשארו' : 'מעל היעד'}</span><b data-count="${Math.abs(left)}">0</b><span class="u">קק"ל</span></div></div>
@@ -250,25 +190,22 @@ async function viewHome() {
       <div><span>הוצאה משוערת</span><b>${e.tdee ? '~' + n0(e.tdee) : e.range ? rg(e.range[0], e.range[1]) : '—'}</b></div></div>
     <div class="minis">${mini('חלבון', g.protein, t.protein, 'gP', '#7FF2E3')}${mini('פחמימות', g.carbs, t.carbs, 'gC', '#FFD98A')}${mini('שומן', g.fat, t.fat, 'gF', '#FFB0A8')}</div>
   </section>
-  <div class="quick"><a class="btn pri" href="#/food?add=1">${ic('plus')}ארוחה</a><a class="btn dark" href="#/train?live=1">${ic('dumbbell')}התחל אימון</a></div>
-  <section class="card insight">${ic('spark')}<p>${esc(parts.join(' '))}</p></section>
-  <div class="sec-h"><h2>הגוף היום</h2><button class="link" data-a="manual" data-v="">+ הזנה</button></div>
-  <div class="tiles">
-    ${tile('recovery', 'התאוששות', 'heart', a, (v) => `<span style="color:${recColor(v)}">${n0(v)}</span>`, '%')}
-    ${tile('sleep', 'שינה', 'moon', a, n1, 'שע׳')}${tile('strain', 'Strain', 'bolt', a, n1, '')}
-    ${tile('steps', 'צעדים', 'walk', a, n0, '')}${tile('resting_hr', 'דופק מנוחה', 'pulse', a, n0, 'bpm')}${tile('active_kcal', 'פעילות', 'fire', a, n0, 'קק"ל')}
-  </div>
-  <div class="sec-h"><h2>אימונים</h2><a class="link" href="#/train">הכל</a></div>
-  <section class="card wk"><div class="wk-top"><div class="wk-dots">${Array.from({ length: 7 }, (_, i) => { const dd = shift(todayISO(), i - 6); return `<i class="${wk.workouts.some((w) => w.day === dd) ? 'on' : ''} ${dd === todayISO() ? 'today' : ''}" title="${heDate(dd, { weekday: 'short' })}"></i>`; }).join('')}</div>
+  <div class="quick q3"><a class="btn pri" href="#/food?add=1">${ic('plus')}ארוחה</a><button class="btn dark" data-a="startToday">${ic('dumbbell')}אימון</button><button class="btn sec" data-a="weigh">${ic('scale')}שקילה</button></div>
+  ${isToday && d.next.length ? `<div class="sec-h"><h2>הצעד הבא</h2></div><section class="card list nexts">${d.next.map((x) => { const [a, v, icon] = NEXT_GO[x.k] || []; return a ? `<button class="li nx" data-a="${a}" data-v="${v}"><span class="nxi">${ic(icon)}</span><div class="t"><b>${esc(x.t)}</b><small>${esc(x.s)}</small></div>${ic('fwd', 'chev')}</button>` : `<div class="li nx done"><span class="nxi">${ic(icon)}</span><div class="t"><b>${esc(x.t)}</b><small>${esc(x.s)}</small></div></div>`; }).join('')}</section>` : ''}
+  <details class="card dayt ${train ? 'tr' : 'rs'}"><summary><span class="dti">${ic(train ? 'dumbbell' : 'moon')}</span><div class="grow"><h2>${train ? `יום אימון · ${d.weekday}` : `יום מנוחה · ${d.weekday}`}</h2><span class="mt">${train ? (d.trained ? 'האימון בוצע. עכשיו: חלבון, מים ושינה.' : 'לפי התוכנית שלך — היעדים זהים לכל יום.') : 'הגוף מתאושש ונבנה. אוכלים רגיל — אותם יעדים.'}</span></div>${ic('fwd', 'chev')}</summary>
+    <p>${esc(train ? 'ביום אימון היעד נשאר כמו בכל יום — לא "מרוויחים" קלוריות מהאימון. מה שחשוב: להגיע לחלבון, לאכול פחמימות סביב האימון לאנרגיה, ולישון טוב.' : d.rest_note)}</p>
+    <div class="row"><span class="mt">ימי האימון שלך: ${(p.train_days || []).map((i) => WD[i]).join(', ') || 'לא הוגדרו'}</span><a class="link" href="#/settings">שינוי</a></div></details>
+  ${weightCard(d.weight_info, ws.points)}
+  <div class="sec-h"><h2>אימונים השבוע</h2><a class="link" href="#/train">הכל</a></div>
+  <section class="card wk"><div class="wk-top"><div class="wk-dots">${Array.from({ length: 7 }, (_, i) => { const dd = shift(todayISO(), i - 6), wd = new Date(dd + 'T12:00:00').getDay(), plan = (p.train_days || []).includes(wd); return `<i class="${wk.workouts.some((w) => w.day === dd) ? 'on' : ''} ${plan ? 'plan' : ''} ${dd === todayISO() ? 'today' : ''}" title="${WD[wd]}${plan ? ' · יום אימון' : ''}"><small>${WD[wd][0]}</small></i>`; }).join('')}</div>
     <div class="wk-t"><b>${weekN}<small>/${wpw}</small></b><span>ב-7 ימים</span></div></div>
-    ${lastW ? `<a class="lastw" href="#/train"><div><b>${esc(lastW.title)}</b><small>${heDate(lastW.day, { weekday: 'short', day: 'numeric', month: 'short' })}${lastW.minutes ? ' · ' + n0(lastW.minutes) + ' דק׳' : ''} · ${lastW.sets.length} סטים${lastW.volume ? ' · ' + n0(lastW.volume) + ' ק"ג נפח' : ''}</small></div>${ic('fwd')}</a>`
-      : '<p class="mt">עוד אין אימונים. "התחל אימון" פותח מצב אימון חי עם טיימר מנוחה.</p>'}</section>
-  <details class="card energy"><summary><div><h2>הוצאה קלורית משוערת</h2><span class="mt">${e.tdee ? `כ-${n0(e.tdee)} קק"ל · ${e.balance < 0 ? 'גירעון' : 'עודף'} משוער ${n0(Math.abs(e.balance))}` : 'טווח רחב — חסרים נתוני פעילות'}</span></div><span class="pill ${e.confidence === 'בינונית' ? 'b' : 'a'}">ביטחון ${esc(e.confidence)}</span></summary>
+    ${lastW ? `<a class="lastw" href="#/train"><div><b>${esc(lastW.title)}</b><small>${heDate(lastW.day, { weekday: 'short', day: 'numeric', month: 'short' })}${lastW.minutes ? ' · ' + n0(lastW.minutes) + ' דק׳' : ''} · ${lastW.sets.length} סטים${lastW.volume ? ' · ' + n0(lastW.volume) + ' ק"ג נפח' : ''}</small></div>${ic('fwd', 'chev')}</a>`
+      : '<p class="mt">עוד אין אימונים. "אימון" פותח מצב אימון חי עם טיימר מנוחה.</p>'}</section>
+  <details class="card energy"><summary><div><h2>הוצאה קלורית משוערת</h2><span class="mt">${e.tdee ? `כ-${n0(e.tdee)} קק"ל · ${e.balance < 0 ? 'גירעון' : 'עודף'} משוער ${n0(Math.abs(e.balance))}` : e.range ? `טווח ${n0(e.range[0])}–${n0(e.range[1])} קק"ל` : '—'}</span></div><span class="pill a">הערכה</span></summary>
     ${eTot ? `<div class="stack">${[['bmr', 'var(--kcal)'], ['neat', 'var(--prot)'], ['eat', 'var(--carb)'], ['tef', 'var(--fat)']].map(([k, c]) => `<i style="flex:${e[k] || 0};background:${c}"></i>`).join('')}</div>` : ''}
-    <div class="en"><div><i style="background:var(--kcal)"></i><b>${n0(e.bmr)}</b><span>מנוחה (BMR)</span></div><div><i style="background:var(--prot)"></i><b>${n0(e.neat)}</b><span>פעילות יומית</span></div>
+    <div class="en"><div><i style="background:var(--kcal)"></i><b>${n0(e.bmr)}</b><span>מנוחה (BMR)</span></div><div><i style="background:var(--prot)"></i><b>${e.neat != null ? n0(e.neat) : '—'}</b><span>תנועה יומית</span></div>
       <div><i style="background:var(--carb)"></i><b>${n0(e.eat)}</b><span>אימונים</span></div><div><i style="background:var(--fat)"></i><b>${n0(e.tef)}</b><span>עיכול</span></div></div>
-    <p class="mt">${e.tdee ? `סה"כ כ-${n0(e.tdee)} (טווח ${rg(e.range[0], e.range[1])})` : e.range ? `טווח ${rg(e.range[0], e.range[1])} קק"ל` : ''}${e.neat_source ? ' · פעילות לפי ' + esc(e.neat_source) : ''}</p>
-    ${(e.notes || []).map((x) => `<p class="mt">${esc(x)}</p>`).join('')}<p class="mt">זו הערכה, לא מדידה. אימון לא מוסיף קלוריות ליעד האכילה, ואימון שמופיע בשני מקורות נספר פעם אחת.</p></details>`;
+    <p class="mt">חילוף חומרים לפי נוסחת Mifflin-St Jeor והמשקל האחרון; אימון לפי משך. בלי שעון אין מדידת תנועה יומית, ולכן זה טווח — מה שקובע באמת הוא מגמת המשקל לאורך שבועות. אימון לא מוסיף קלוריות ליעד.</p></details>`;
   countUp();
 }
 
@@ -284,7 +221,7 @@ async function viewFood(p) {
   <section class="card macs"><div class="kc"><div class="l"><b data-count="${g.kcal}">0</b><span>מתוך ${rg(t.kcal_min, t.kcal_max)} קק"ל</span></div>${bar(g.kcal, d.target_kcal, g.kcal > t.kcal_max ? 'var(--fat)' : 'var(--kcal)')}</div>
     <div class="mgrid">${mac('חלבון', g.protein, t.protein, 'var(--prot)')}${mac('פחמימות', g.carbs, t.carbs, 'var(--carb)')}${mac('שומן', g.fat, t.fat, 'var(--fat)')}</div></section>
   <section class="card" id="addCard">
-    <div class="seg scroll">${[['text', 'מה אכלתי'], ['search', 'חיפוש וברקוד'], ['saved', 'שמורים'], ['manual', 'מהתווית']].map(([k, tt]) => `<button class="${mode === k ? 'on' : ''}" data-a="foodMode" data-v="${k}">${tt}</button>`).join('')}</div>
+    <div class="seg scroll">${[['text', 'מה אכלתי'], ['search', 'חיפוש'], ['saved', 'שמורים'], ['manual', 'מהתווית']].map(([k, tt]) => `<button class="${mode === k ? 'on' : ''}" data-a="foodMode" data-v="${k}">${tt}</button>`).join('')}</div>
     <div id="addBody"></div></section>
   ${S.draft ? '<section class="card draft" id="draft"></section>' : ''}
   <section class="meals">${d.meals.length ? Object.keys(SLOT_HE).filter((k) => bySlot[k]).map((k) => `<div class="slot"><span>${SLOT_HE[k]}</span><b>${n0(bySlot[k].reduce((s, m) => s + m.total.kcal, 0))} קק"ל</b></div>${bySlot[k].map((m) => `<div class="card meal">
@@ -301,18 +238,17 @@ function renderAdd(mode) {
   const b = $('#addBody');
   if (mode === 'text') {
     b.innerHTML = `<form id="txtF"><textarea class="inp" name="text" rows="2" placeholder="למשל: 250 גרם אורז בסמטי מבושל ו-200 גרם חזה עוף צלוי" required></textarea>
-      <button class="btn pri wide" style="margin-top:10px">${ic('spark')}חשב ערכים</button></form><p class="mt">מזהה מזון, כמות ומצב הכנה, מחפש ערכים במקור אמין ומראה לך לפני שמירה.</p>`;
+      <button class="btn pri wide" style="margin-top:10px">${ic('spark')}חשב ערכים</button></form><p class="mt">כל מזון מחושב בנפרד לפי ערכי USDA ל-100 גרם, ומוצג לך לפני שמירה. אם חסר פרט (כמות / מבושל או יבש) — אשאל.</p>`;
     $('#txtF').onsubmit = async (e) => {
       e.preventDefault(); const btn = $('button', e.target); btn.disabled = true; btn.innerHTML = '<span class="spin"></span>מחפש ערכים…';
       try { const r = await api('/api/fit/parse', { method: 'POST', body: { text: new FormData(e.target).get('text') } }); S.draft = r.items.map((it) => ({ ...it, pick: it.options.length ? 0 : -1 })); render(); } catch { btn.disabled = false; btn.innerHTML = `${ic('spark')}חשב ערכים`; }
     };
   } else if (mode === 'search') {
     b.innerHTML = `<form id="sF" class="row"><input class="inp" name="q" placeholder="חפשו מזון (עברית או אנגלית)" required><button class="btn pri sm">חפש</button></form>
-      <form id="bcF" class="row" style="margin-top:8px"><input class="inp" name="code" inputmode="numeric" placeholder="מספר ברקוד מהאריזה" required><button class="btn sec sm">ברקוד</button></form><div id="sRes"></div>
-      <p class="mt">סריקה במצלמה לא נתמכת בספארי באייפון — מקלידים את המספר שמתחת לפסים.</p>`;
+<div id="sRes"></div>
+      <p class="mt">חיפוש בטבלת הערכים המובנית (USDA, ${S.me.foods_builtin || 90} מזונות) ובמזונות ששמרת. מוצר ארוז שלא נמצא — מוסיפים פעם אחת "מהתווית", והוא נשמר לפעם הבאה.</p>`;
     const busy = () => { $('#sRes').innerHTML = '<div class="loading"><span class="spin"></span>מחפש…</div>'; };
     $('#sF').onsubmit = async (e) => { e.preventDefault(); busy(); const r = await api('/api/fit/foods/search?q=' + encodeURIComponent(new FormData(e.target).get('q'))).catch(() => ({ options: [], error: null })); showOptions(r.options, r.error); };
-    $('#bcF').onsubmit = async (e) => { e.preventDefault(); busy(); const r = await api('/api/fit/foods/barcode/' + encodeURIComponent(new FormData(e.target).get('code'))).catch(() => ({ ok: false })); showOptions(r.ok ? [r.option] : [], r.ok ? null : r.error); };
   } else if (mode === 'saved') {
     b.innerHTML = '<div class="loading"><span class="spin"></span>טוען…</div>';
     api('/api/fit/foods').then((r) => {
@@ -326,7 +262,7 @@ function renderAdd(mode) {
       <div class="grid2"><label class="f">קלוריות<input class="inp" name="kcal" type="number" step="0.1" min="0" max="950" required inputmode="decimal"></label><label class="f">חלבון (ג')<input class="inp" name="protein" type="number" step="0.1" min="0" max="100" required inputmode="decimal"></label>
       <label class="f">פחמימות (ג')<input class="inp" name="carbs" type="number" step="0.1" min="0" max="100" value="0" inputmode="decimal"></label><label class="f">שומן (ג')<input class="inp" name="fat" type="number" step="0.1" min="0" max="100" value="0" inputmode="decimal"></label></div>
       <label class="f">כמה גרם אכלת<input class="inp" name="grams" type="number" step="1" min="1" required inputmode="numeric"></label>
-      <button class="btn pri wide" style="margin-top:12px">המשך לאישור</button></form><p class="mt">זיהוי תווית ממצלמה דורש מודל ראייה — לא מחובר. מקלידים מהתווית.</p>`;
+      <button class="btn pri wide" style="margin-top:12px">המשך לאישור</button></form><p class="mt">מקלידים את הערכים מהתווית. המזון נשמר ב"שמורים" לשימוש חוזר.</p>`;
     $('#manF').onsubmit = (e) => {
       e.preventDefault(); const f = Object.fromEntries(new FormData(e.target));
       S.draft = [{ name: f.name, grams: +f.grams, state: null, ask: [], options: [{ name: f.name, per100: { kcal: +f.kcal, protein: +f.protein, carbs: +f.carbs, fat: +f.fat }, source: 'ידני (תווית)' }], pick: 0 }];
@@ -378,8 +314,13 @@ function renderDraft() {
 }
 
 // ---------------------------------------------------------------- אימונים: מצב חי (טיימר, סטים, מנוחה) + היסטוריה
-const LK = 'myfit.live';
-const live = { get: () => { try { return JSON.parse(localStorage.getItem(LK) || 'null'); } catch { return null; } }, set: (w) => localStorage.setItem(LK, JSON.stringify(w)), clear: () => localStorage.removeItem(LK) };
+// אימון פעיל נשמר אוטומטית בנתוני האפליקציה (בענן כשבתוך Claude) — לא הולך לאיבוד ברענון או בסגירה
+let LIVE = null, _liveT = null;
+const live = {
+  get: () => (LIVE ? JSON.parse(JSON.stringify(LIVE)) : null),
+  set: (w) => { LIVE = JSON.parse(JSON.stringify(w)); clearTimeout(_liveT); _liveT = setTimeout(() => api('/api/fit/live', { method: 'PUT', body: { live: LIVE }, silent: true }).catch(() => {}), 400); },
+  clear: () => { LIVE = null; clearTimeout(_liveT); return api('/api/fit/live', { method: 'PUT', body: { live: null }, silent: true }).catch(() => {}); },
+};
 let tick = null;
 function startTicker() {
   clearInterval(tick);
@@ -406,6 +347,7 @@ function renderRest() {
   $('#restT').textContent = fmtDur(leftS);
   $('#restP').style.width = `${Math.max(0, 100 - leftS / w.rest.dur * 100)}%`;
 }
+const fromPlan = (tpl, last) => tpl.exercises.map((e) => ({ name: e.name, target: e.reps, sets: Array.from({ length: e.sets }, (_, k) => ({ w: '', r: '', done: false, ph: last?.[e.name]?.sets?.[k] || null })) }));
 const newLive = (past = false, base = null) => ({
   title: base?.title || 'אימון כוח', groups: base?.groups || [], t0: Date.now(), past, editId: base?.id || null,
   day: base?.day || todayISO(), start: base?.start ? base.start.slice(11, 16) : hm(), end: base?.end ? base.end.slice(11, 16) : '', notes: base?.notes || '', restDur: 90,
@@ -415,14 +357,21 @@ async function viewTrain(p) {
   if (p.get('live') && !live.get()) live.set(newLive(false));
   const w = live.get();
   if (w) return viewLive(w);
-  const [d, pr] = await Promise.all([api('/api/fit/workouts'), api('/api/fit/progress')]);
+  const [d, pr, tp, day] = await Promise.all([api('/api/fit/workouts'), api('/api/fit/progress'), api('/api/fit/templates'), api('/api/fit/day')]);
   const weekN = d.workouts.filter((x) => x.day > shift(todayISO(), -7)).length, wpw = S.me.profile.workouts_per_week || 4;
   const summ = (x) => Object.entries(x.sets.reduce((a, s) => { (a[s.exercise] ||= []).push(s); return a; }, {})).map(([ex, ss]) => `<span>${esc(ex)} <b dir="ltr">${ss.length}×${ss[0].reps ?? '—'}${ss.some((s) => s.weight) ? ' · ' + n1(Math.max(...ss.map((s) => s.weight || 0))) + 'kg' : ''}</b></span>`).join('');
+  const up = pr.exercises.filter((x) => x.trend === 'משתפר').length, stuck = pr.exercises.filter((x) => x.trend === 'תקוע');
+  const train = day.day_type === 'training';
   app.innerHTML = `${top('אימונים', `${weekN} מתוך ${wpw} השבוע`, gearBtn)}
-  <section class="start"><div><b>מוכן להתאמן?</b><span>טיימר, סטים ומנוחה — והשוואה לפעם הקודמת בכל תרגיל.</span></div><a class="btn light" href="#/train?live=1">${ic('dumbbell')}התחל אימון</a></section>
+  <section class="start ${train ? '' : 'rest'}"><div><b>${day.trained ? 'האימון של היום בוצע 💪' : train ? `היום יום אימון (${day.weekday})` : `היום יום מנוחה (${day.weekday})`}</b><span>${day.trained ? 'אפשר לרשום עוד אימון אם צריך.' : train ? 'בוחרים תוכנית או מתחילים אימון חופשי. טיימר מנוחה והשוואה לפעם הקודמת.' : 'מנוחה היא חלק מהתהליך. רוצה להתאמן בכל זאת? אפשר.'}</span></div>
+    <button class="btn light" data-a="startToday">${ic('play')}התחל אימון</button></section>
+  <div class="sec-h"><h2>התוכניות שלי</h2><button class="link" data-a="tplEdit" data-v="">+ תוכנית חדשה</button></div>
+  ${tp.templates.length ? `<section class="card list">${tp.templates.map((t) => `<div class="li tpl"><div class="t"><b>${esc(t.name)}</b><small>${t.exercises.map((e) => `${esc(e.name)} ${e.sets}×${esc(e.reps)}`).join(' · ')}</small></div>
+      <button class="x" data-a="tplEdit" data-v="${t.id}" aria-label="עריכת תוכנית">${ic('edit')}</button><button class="btn ghost sm" data-a="tplStart" data-v="${t.id}">${ic('play')}התחל</button></div>`).join('')}</section>`
+    : `<section class="card empty-tpl"><p class="mt">תוכנית = רשימת תרגילים קבועה (למשל "חזה וכתפיים": לחיצת חזה 4×8-10…). מתחילים ממנה בלחיצה, והמשקלים מהפעם הקודמת מופיעים כבר בשדות.</p><button class="btn pri sm" data-a="tplEdit" data-v="">${ic('plus')}יצירת תוכנית ראשונה</button></section>`}
   <button class="link block" data-a="pastWo">+ רישום אימון שכבר עשית</button>
-  ${pr.exercises.length ? `<div class="sec-h"><h2>התקדמות לפי תרגיל</h2></div><section class="card list">${pr.exercises.slice(0, 12).map((x) => `<button class="li" data-a="exChart" data-v="${esc(x.exercise)}"><div class="t"><b>${esc(x.exercise)}</b><small>${x.pr ? `שיא: ${n1(x.pr.weight)} ק"ג × ${x.pr.reps} · ` : ''}${x.sessions} אימונים</small></div>${pill(x.trend)}${ic('fwd', 'chev')}</button>`).join('')}
-    <p class="mt">המגמה נמדדת על פני כמה אימונים (כוח משוער לחזרה אחת). אימון בודד בלי שיפור — טבעי לגמרי.</p></section>` : ''}
+  ${pr.exercises.length ? `<div class="sec-h"><h2>התקדמות לפי תרגיל</h2>${up ? `<span class="pill g">משתפר ב-${up}</span>` : ''}</div><section class="card list">${pr.exercises.slice(0, 12).map((x) => `<button class="li" data-a="exChart" data-v="${esc(x.exercise)}"><div class="t"><b>${esc(x.exercise)}</b><small>${x.pr ? `שיא: ${n1(x.pr.weight)} ק"ג × ${x.pr.reps} · ` : ''}${x.sessions} אימונים</small></div>${pill(x.trend)}${ic('fwd', 'chev')}</button>`).join('')}
+    <p class="mt">המגמה נמדדת על פני כמה אימונים (כוח משוער לחזרה אחת).${stuck.length ? ` תקוע ב-${stuck.slice(0, 2).map((x) => esc(x.exercise)).join(', ')}? אפשר לנסות להוסיף חזרה אחת לפני שמעלים משקל.` : ' אימון בודד בלי שיפור — טבעי לגמרי.'}</p></section>` : ''}
   <div class="sec-h"><h2>היסטוריה</h2>${d.workouts.length ? `<span class="mt">${d.workouts.length} אימונים</span>` : ''}</div>
   ${d.workouts.length ? d.workouts.map((x) => `<section class="card wo"><div class="row"><div class="t"><b>${esc(x.title)}</b><small>${heDate(x.day, { weekday: 'short', day: 'numeric', month: 'short' })}${x.minutes ? ' · ' + n0(x.minutes) + ' דק׳' : ''}${x.volume ? ' · ' + n0(x.volume) + ' ק"ג נפח' : ''}</small></div>
       <button class="x" data-a="editWo" data-v="${x.id}" aria-label="עריכה">${ic('edit')}</button><button class="x" data-a="delWo" data-v="${x.id}" aria-label="מחיקה">${ic('trash')}</button></div>
@@ -439,11 +388,11 @@ async function viewLive(w) {
   <div class="chips scroll">${GROUPS.map((gg) => `<button class="chip ${w.groups.includes(gg) ? 'on' : ''}" data-a="lGroup" data-v="${gg}">${gg}</button>`).join('')}</div>
   ${w.past ? `<section class="card"><div class="grid3"><label class="f">תאריך<input class="inp" type="date" id="lDay" value="${w.day}" max="${todayISO()}"></label><label class="f">התחלה<input class="inp" type="time" id="lStart" value="${w.start}"></label><label class="f">סיום<input class="inp" type="time" id="lEnd" value="${w.end}"></label></div></section>` : ''}
   <div class="live-stats"><div><b>${w.ex.length}</b><span>תרגילים</span></div><div><b>${nDone}</b><span>סטים</span></div><div><b>${n0(vol)}</b><span>ק"ג נפח</span></div></div>
-  ${w.ex.map((e, i) => { const lp = last[e.name]; return `<section class="card exc"><div class="row"><b class="exn">${esc(e.name)}</b><button class="x" data-a="lDelEx" data-v="${i}" aria-label="הסרת תרגיל">${ic('trash')}</button></div>
+  ${w.ex.map((e, i) => { const lp = last[e.name]; return `<section class="card exc"><div class="row"><b class="exn">${esc(e.name)}${e.target ? ` <small class="tgt">יעד ${esc(e.target)} חזרות</small>` : ''}</b><button class="x" data-a="lDelEx" data-v="${i}" aria-label="הסרת תרגיל">${ic('trash')}</button></div>
       <p class="prev">${lp ? `בפעם הקודמת (${shortDate(lp.day)}): <b dir="ltr">${lp.sets.map((s) => `${s.weight ?? '—'}×${s.reps ?? '—'}`).join(' · ')}</b>` : 'תרגיל חדש — אין עדיין השוואה'}</p>
       <div class="sets"><div class="sh"><span>סט</span><span>ק"ג</span><span>חזרות</span><span></span></div>${e.sets.map((s, k) => `<div class="sr ${s.done ? 'done' : ''}"><span class="n">${k + 1}</span>
-        <input class="inp" type="number" inputmode="decimal" step="0.5" min="0" value="${s.w}" placeholder="${lp?.sets[k]?.weight ?? ''}" data-l="w" data-i="${i}" data-k="${k}" aria-label="משקל סט ${k + 1}">
-        <input class="inp" type="number" inputmode="numeric" step="1" min="0" value="${s.r}" placeholder="${lp?.sets[k]?.reps ?? ''}" data-l="r" data-i="${i}" data-k="${k}" aria-label="חזרות סט ${k + 1}">
+        <input class="inp" type="number" inputmode="decimal" step="0.5" min="0" value="${s.w}" placeholder="${s.ph?.weight ?? lp?.sets[k]?.weight ?? ''}" data-l="w" data-i="${i}" data-k="${k}" aria-label="משקל סט ${k + 1}">
+        <input class="inp" type="number" inputmode="numeric" step="1" min="0" value="${s.r}" placeholder="${s.ph?.reps ?? lp?.sets[k]?.reps ?? ''}" data-l="r" data-i="${i}" data-k="${k}" aria-label="חזרות סט ${k + 1}">
         <button class="tick" data-a="lDone" data-v="${i}|${k}" aria-label="סט בוצע">${ic('check')}</button></div>`).join('')}</div>
       <div class="row"><button class="btn ghost sm" data-a="lAddSet" data-v="${i}">${ic('plus')}סט</button>${e.sets.length > 1 ? `<button class="link" data-a="lDelSet" data-v="${i}">הסרת סט אחרון</button>` : ''}</div></section>`; }).join('')}
   <section class="card addex"><form id="exF" class="row"><input class="inp" name="ex" list="exList" placeholder="הוספת תרגיל (למשל לחיצת חזה)" required autocomplete="off" maxlength="60"><button class="btn pri sm">הוסף</button></form>
@@ -472,7 +421,7 @@ async function finishLive() {
   const body = { title: w.title || 'אימון כוח', groups: w.groups, day: w.past ? w.day : isoOf(new Date(w.t0)), start: startISO, end: endISO, notes: w.notes || null, sets };
   const before = await api('/api/fit/workouts' + (w.editId ? '?exclude=' + w.editId : ''));
   const saved = w.editId ? await api('/api/fit/workouts/' + w.editId, { method: 'PUT', body }) : await api('/api/fit/workouts', { method: 'POST', body });
-  live.clear(); clearInterval(tick);
+  await live.clear(); clearInterval(tick);
   // סיכום: שיפורים מול הפעם הקודמת (כוח משוער לחזרה אחת)
   const e1 = (wt, r) => (wt && r ? wt * (1 + r / 30) : 0), better = [];
   for (const ex of [...new Set(sets.map((s) => s.exercise))]) {
@@ -481,70 +430,88 @@ async function finishLive() {
   }
   const sv = saved && saved.sets ? saved : { sets, minutes: null, volume: sets.reduce((a, s) => a + (s.weight || 0) * (s.reps || 0), 0) };
   celebrate(w.editId ? 'נשמר' : 'אימון נשמר', `${sv.minutes ? n0(sv.minutes) + ' דק׳ · ' : ''}${sv.sets.length} סטים`);
-  location.hash = '#/train';
+  if (location.hash === '#/train') render(); else location.hash = '#/train';
   if (!w.editId) setTimeout(() => sheet('סיכום אימון', `<div class="live-stats"><div><b>${sv.minutes ? n0(sv.minutes) : '—'}</b><span>דקות</span></div><div><b>${sv.sets.length}</b><span>סטים</span></div><div><b>${n0(sv.volume)}</b><span>ק"ג נפח</span></div></div>
     ${better.length ? `<div class="win">${ic('star')}<div><b>השתפרת מול הפעם הקודמת</b><span>${better.map(esc).join(' · ')}</span></div></div>` : '<p class="mt center">אין שיפור מול הפעם הקודמת? זה טבעי — מסתכלים על המגמה לאורך כמה אימונים.</p>'}
     <button class="btn pri wide" data-close>סגירה</button>`), reduce ? 300 : 1250);
 }
 
-// ---------------------------------------------------------------- גוף: התאוששות · גרפים · מדידות
+// ---------------------------------------------------------------- התקדמות: משקל · מדידות · גרפים · שבוע
 async function viewBody(p) {
-  const tab = p.get('t') || 'rec';
-  const head = `${top('גוף', 'התאוששות, מגמות ומדידות', gearBtn)}<div class="seg">${[['rec', 'התאוששות'], ['charts', 'מגמות'], ['measures', 'מדידות']].map(([k, tt]) => `<button class="${tab === k ? 'on' : ''}" data-a="go" data-v="#/body?t=${k}">${tt}</button>`).join('')}</div>`;
+  const tab = p.get('t') || 'weight';
+  const head = `${top('התקדמות', 'משקל, מדידות וסיכום שבועי', gearBtn)}<div class="seg">${[['weight', 'משקל'], ['measures', 'מדידות'], ['week', 'השבוע'], ['charts', 'גרפים']].map(([k, tt]) => `<button class="${tab === k ? 'on' : ''}" data-a="go" data-v="#/body?t=${k}">${tt}</button>`).join('')}</div>`;
   if (tab === 'charts') return viewCharts(head, p);
   if (tab === 'measures') return viewMeasures(head);
-  const days = +(p.get('r') || 30);
-  const [d, rs, sl, rhr, hrv, st] = await Promise.all([api('/api/fit/day?day=' + todayISO()), ...['recovery', 'sleep', 'resting_hr', 'hrv', 'strain'].map((k) => api(`/api/fit/series?kind=${k}&days=${Math.max(days, 8)}`))]);
-  const a = d.activity, rec = a.recovery;
-  const avg7 = (s) => { const v = s.points.filter((x) => x.d < todayISO() && x.d >= shift(todayISO(), -7)).map((x) => x.v); return v.length ? v.reduce((x, y) => x + y, 0) / v.length : null; };
-  const cmp = (cur, av, goodUp) => {
-    if (!cur || av == null) return '<em>אין ממוצע עדיין</em>';
-    const df = cur.value - av, small = Math.abs(df) < 0.04 * (Math.abs(av) || 1);
-    return `<em class="${small ? '' : (df >= 0) === goodUp ? 'up' : 'down'}">${small ? 'כמו הממוצע' : `${df >= 0 ? '▲' : '▼'} ${n1(Math.abs(df))} מהממוצע`}</em>`;
-  };
-  const metric = (k, lab, icon, unit, goodUp, s) => { const x = a[k]; return `<button class="metric" data-a="${x ? 'go' : 'manual'}" data-v="${x ? '#/body?t=charts&k=' + k : k}"><span class="tl">${ic(icon)}${lab}</span>${x ? `<b>${n1(x.value)}<small>${unit}</small></b>${cmp(x, avg7(s), goodUp)}` : '<b class="none">—</b><em>+ הזנה</em>'}</button>`; };
-  let expl = '';
-  if (rec) {
-    const sleepTxt = a.sleep ? (a.sleep.value < 6 ? ` השינה הייתה קצרה (${n1(a.sleep.value)} שעות), וזה יכול להשפיע על האנרגיה והכוח היום.` : a.sleep.value >= 7 ? ` שינה של ${n1(a.sleep.value)} שעות תומכת בהתאוששות.` : '') : '';
-    expl = (rec.value >= 67 ? 'הגוף נראה מוכן לעומס — יום טוב לאימון מלא.' : rec.value >= 34 ? 'מוכנות בינונית — אפשר להתאמן, עדיף בעצימות בינונית.' : 'מוכנות נמוכה — שווה לשקול אימון קל, הליכה או מנוחה.') + sleepTxt;
-  }
-  const L = (s) => s.points.filter((x) => x.d > shift(todayISO(), -days));
+  if (tab === 'week') return viewWeek(head);
+  return viewWeight(head, p);
+}
+async function viewWeight(head, p) {
+  const days = +(p.get('r') || 90);
+  const [w, s] = await Promise.all([api('/api/fit/weight'), api(`/api/fit/series?kind=weight&days=${days}`)]);
+  const tr = w.trend && TREND_HE[w.trend];
   app.innerHTML = `${head}
-  <section class="card rec-hero"><div class="gwrap">${gauge(rec?.value)}<div class="rc">${rec ? `<b style="color:${recColor(rec.value)}" data-count="${rec.value}">0</b><span>% התאוששות</span>` : '<b class="none">—</b><span>אין נתון התאוששות להיום</span>'}</div></div>
-    ${rec ? `<p class="rec-t">${esc(expl)}</p><p class="mt center">מקור: ${SRC_HE[rec.source] || esc(rec.source)} · ${avg7(rs) != null ? `ממוצע 7 ימים ${n0(avg7(rs))}%` : 'עוד אין ממוצע שבועי'} · הכוונה כללית, לא אבחון רפואי</p>`
-      : `<p class="mt center">${LOCAL ? 'חיבור אוטומטי ל-WHOOP דורש שרת. בינתיים מעתיקים מהאפליקציה של WHOOP — 10 שניות בבוקר.' : 'מתקבל אוטומטית אחרי חיבור WHOOP, או בהזנה ידנית.'}</p>`}
-    <button class="btn ${rec ? 'ghost' : 'pri'} sm" data-a="manual" data-v="">${ic('plus')}${rec ? 'עדכון נתוני היום' : 'הזנת נתוני היום'}</button></section>
-  <div class="metrics">${metric('sleep', 'שינה', 'moon', 'שע׳', true, sl)}${metric('strain', 'Strain', 'bolt', '', true, st)}${metric('resting_hr', 'דופק מנוחה', 'pulse', 'bpm', false, rhr)}${metric('hrv', 'HRV', 'heart', 'ms', true, hrv)}</div>
-  <div class="seg sm">${RANGES.map(([n, l]) => `<button class="${days === n ? 'on' : ''}" data-a="go" data-v="#/body?t=rec&r=${n}">${l}</button>`).join('')}</div>
-  <section class="card"><div class="ch-h"><h2>מגמת התאוששות</h2></div>${areaChart(L(rs), 'recovery')}</section>
-  <section class="card"><div class="ch-h"><h2>שינה</h2></div>${areaChart(L(sl), 'sleep')}</section>`;
-  countUp();
+  ${w.has ? `<section class="card whero"><div class="wtop"><div class="wbig"><span>משקל אחרון</span><b>${n1(w.latest.kg)}<small>ק"ג</small></b><em>${w.latest.day === todayISO() ? 'היום' : heDate(w.latest.day, { day: 'numeric', month: 'short' })}</em></div>
+      ${tr ? `<span class="pill ${tr[1]} big">${tr[0]}</span>` : '<span class="pill m big">אוסף נתונים</span>'}</div>
+    <div class="wgrid"><div><span>מההתחלה</span><b class="${w.total < 0 ? 'dn' : w.total > 0 ? 'upx' : ''}">${signed(w.total, ' ק"ג')}</b><small>מ-${n1(w.start.kg)} · ${shortDate(w.start.day)}</small></div>
+      <div><span>ממוצע 7 ימים</span><b>${w.avg7 != null ? n1(w.avg7) : '—'}</b><small>${w.count_7d} שקילות השבוע</small></div>
+      <div><span>מול שבוע שעבר</span><b class="${w.week_change < 0 ? 'dn' : w.week_change > 0 ? 'upx' : ''}">${signed(w.week_change)}</b><small>ממוצע מול ממוצע</small></div>
+      <div><span>מול חודש שעבר</span><b class="${w.month_change < 0 ? 'dn' : w.month_change > 0 ? 'upx' : ''}">${signed(w.month_change)}</b><small>${w.rate_week != null ? `קצב: ${signed(w.rate_week)} ק"ג/שבוע` : 'צריך עוד נתונים'}</small></div></div>
+    ${w.note ? `<div class="callout">${ic('spark')}<p>${esc(w.note)}</p></div>` : ''}${w.pace ? `<p class="mt">${esc(w.pace)}</p>` : w.trend ? '' : '<p class="mt">מגמה נקבעת אחרי לפחות 4 שקילות על פני שבועיים — כך לא נבהלים ממספר בודד.</p>'}</section>`
+    : `<section class="card"><h2>עוד אין שקילות</h2><p class="mt">השקילה הראשונה תהיה נקודת ההתחלה. משם נראה ממוצע שבועי ומגמה.</p></section>`}
+  <section class="card"><h2>שקילה חדשה</h2><form id="wF"><label class="f">משקל (ק"ג)<input class="inp big-in" name="kg" type="number" step="0.1" min="30" max="300" inputmode="decimal" required placeholder="${w.has ? n1(w.latest.kg) : ''}"></label>
+    <div class="grid2"><label class="f">תאריך<input class="inp" name="day" type="date" value="${todayISO()}" max="${todayISO()}"></label><label class="f">שעה<input class="inp" name="time" type="time" value="${hm()}"></label></div>
+    <button class="btn pri wide" style="margin-top:10px">${ic('check')}שמירת שקילה</button></form>
+    <details class="tip"><summary>${ic('spark')}מתי ואיך להישקל?</summary><p>${esc(w.tip)}</p></details></section>
+  <div class="seg sm">${RANGES.map(([n, l]) => `<button class="${days === n ? 'on' : ''}" data-a="go" data-v="#/body?t=weight&r=${n}">${l}</button>`).join('')}</div>
+  <section class="card"><div class="ch-h"><h2>משקל לאורך זמן</h2><span class="mt">ממוצע יומי</span></div>${areaChart(s.points, 'weight', { h: 200 })}${stats(s.points, 'ק"ג')}</section>
+  ${w.entries?.length ? `<div class="sec-h"><h2>כל השקילות</h2></div><section class="card list">${w.entries.map((e) => `<div class="li"><div class="t"><b>${n1(e.kg)} ק"ג</b><small>${heDate(e.day, { weekday: 'short', day: 'numeric', month: 'short' })}${e.time ? ' · ' + esc(e.time) : ''}${e.kind === 'measure' ? ' · מתוך מדידה' : ''}</small></div>
+      ${e.kind === 'weighin' ? `<button class="x" data-a="delWeigh" data-v="${e.id}" aria-label="מחיקה">${ic('trash')}</button>` : `<a class="x" href="#/body?t=measures" aria-label="למדידות">${ic('ruler')}</a>`}</div>`).join('')}</section>` : ''}`;
+  $('#wF').onsubmit = async (e) => {
+    e.preventDefault(); const f = Object.fromEntries(new FormData(e.target));
+    try { const r = await api('/api/fit/weight', { method: 'POST', body: { kg: +f.kg, day: f.day, time: f.time } }); celebrate('השקילה נשמרה', `${n1(r.kg)} ק"ג`); render(); } catch { /* */ }
+  };
 }
 async function viewCharts(head, p) {
   const k = MET[p.get('k')] ? p.get('k') : 'weight', days = +(p.get('r') || 90);
   const s = await api(`/api/fit/series?kind=${k}&days=${days}`);
-  app.innerHTML = `${head}<div class="chips scroll">${Object.entries(MET).map(([kk, [l]]) => `<button class="chip ${kk === k ? 'on' : ''}" data-a="go" data-v="#/body?t=charts&k=${kk}&r=${days}">${l}</button>`).join('')}</div>
+  app.innerHTML = `${head}<div class="chips scroll">${Object.entries(MET).filter(([kk]) => !kk.startsWith('_')).map(([kk, [l]]) => `<button class="chip ${kk === k ? 'on' : ''}" data-a="go" data-v="#/body?t=charts&k=${kk}&r=${days}">${l}</button>`).join('')}</div>
   <div class="seg sm">${RANGES.map(([n, l]) => `<button class="${days === n ? 'on' : ''}" data-a="go" data-v="#/body?t=charts&k=${k}&r=${n}">${l}</button>`).join('')}</div>
   <section class="card"><div class="ch-h"><h2>${MET[k][0]}</h2><span class="mt">${MET[k][1]}</span></div>${areaChart(s.points, k, { h: 200 })}${stats(s.points, MET[k][1])}</section>
-  <p class="mt center">רק ימים עם נתון אמיתי מוצגים — בלי השלמות ובלי הערכות.${['recovery', 'sleep', 'strain', 'hrv', 'resting_hr', 'steps'].includes(k) ? ' הנתונים מ-WHOOP / Apple או מהזנה ידנית.' : ''}</p>`;
+  <p class="mt center">רק ימים עם נתון אמיתי מוצגים — בלי השלמות ובלי הערכות.</p>`;
 }
-const MLAB = { weight: ['משקל', 'ק"ג'], belly: ['בטן', 'ס"מ'], waist: ['מותניים', 'ס"מ'], chest: ['חזה', 'ס"מ'], arm_r: ['יד ימין', 'ס"מ'], arm_l: ['יד שמאל', 'ס"מ'], leg_r: ['רגל ימין', 'ס"מ'], leg_l: ['רגל שמאל', 'ס"מ'] };
+async function viewWeek(head) {
+  const wk = await api('/api/fit/week'), t = wk.targets;
+  const maxK = Math.max(t.kcal_max * 1.15, ...wk.days.map((d) => d.kcal));
+  const kbar = (d) => { const h = d.kcal / maxK * 100, ok = d.kcal >= t.kcal_min * 0.95 && d.kcal <= t.kcal_max * 1.05; return `<div class="kb"><div class="kbw"><i class="${d.kcal ? (ok ? 'ok' : d.kcal > t.kcal_max ? 'hi' : 'lo') : 'none'}" style="height:${Math.max(d.kcal ? 4 : 0, h)}%"></i></div><small>${WD[new Date(d.day + 'T12:00:00').getDay()][0]}</small></div>`; };
+  const band = `bottom:${t.kcal_min / maxK * 100}%;height:${(t.kcal_max - t.kcal_min) / maxK * 100}%`;
+  const mrow = (lab, v, max, col) => `<div class="mc"><div class="l"><span>${lab}</span><b>${v != null ? n0(v) : '—'}<small>/${max}</small></b></div>${bar(v || 0, max, col)}</div>`;
+  app.innerHTML = `${head}
+  <p class="mt center">${heDate(wk.from, { day: 'numeric', month: 'short' })} – ${heDate(wk.to, { day: 'numeric', month: 'short' })} · 7 הימים האחרונים</p>
+  <section class="card wkh"><div class="wkkpi"><div><b>${wk.logged_days}<small>/7</small></b><span>ימים מתועדים</span></div><div><b>${wk.workouts}<small>/${wk.planned_workouts}</small></b><span>אימונים מול תוכנית</span></div>
+    <div><b>${wk.weight_avg != null ? n1(wk.weight_avg) : '—'}</b><span>ממוצע משקל${wk.weight_change != null ? ` (${wk.weight_change > 0 ? '+' : ''}${n1(wk.weight_change)})` : ''}</span></div></div></section>
+  <section class="card"><div class="ch-h"><h2>קלוריות ביום</h2><span class="mt">הקו המקווקו = היעד</span></div>
+    <div class="kbars"><span class="band" style="${band}"></span>${wk.days.map(kbar).join('')}</div>
+    <p class="mt">${wk.logged_days ? `ממוצע ${n0(wk.avg.kcal)} קק"ל ביום מתועד · ${wk.kcal_in_range_days} ימים בטווח היעד · חלבון ביעד ב-${wk.protein_ok_days} ימים` : 'השבוע עוד לא נרשמו ארוחות.'}</p></section>
+  <section class="card macs"><h2>ממוצע מאקרו ביום</h2><div class="mgrid">${mrow('חלבון', wk.avg.protein, t.protein, 'var(--prot)')}${mrow('פחמימות', wk.avg.carbs, t.carbs, 'var(--carb)')}${mrow('שומן', wk.avg.fat, t.fat, 'var(--fat)')}</div></section>
+  <section class="card"><h2>אימונים</h2>${wk.improving.length ? `<p class="goal">${ic('check')}משתפר ב: ${wk.improving.map(esc).join(', ')}</p>` : ''}${wk.stuck.length ? `<p class="goal st">${ic('spark')}תקוע ב: ${wk.stuck.map(esc).join(', ')}</p>` : ''}${!wk.improving.length && !wk.stuck.length ? '<p class="mt">צריך 2–3 אימונים באותם תרגילים כדי לראות מגמה.</p>' : ''}</section>
+  <section class="card imp"><h2>מה לשפר בשבוע הבא</h2>${wk.points.length ? wk.points.slice(0, 4).map((x) => `<p class="goal">${ic('fwd')}${esc(x)}</p>`).join('') : `<p class="goal">${ic('check')}השבוע עומד ביעדים — ממשיכים ככה.</p>`}</section>
+  <a class="link block" href="#/summary">סיכום תקופתי (לפי חודשים)</a>`;
+}
+const MLAB = { weight: ['משקל', 'ק"ג'], belly: ['בטן', 'ס"מ'], waist: ['מותניים', 'ס"מ'], chest: ['חזה', 'ס"מ'], arm_r: ['זרוע ימין', 'ס"מ'], arm_l: ['זרוע שמאל', 'ס"מ'], leg_r: ['ירך ימין', 'ס"מ'], leg_l: ['ירך שמאל', 'ס"מ'] };
 async function viewMeasures(head) {
-  const [r, wk] = await Promise.all([api('/api/fit/measures'), api('/api/fit/week')]);
+  const r = await api('/api/fit/measures');
   const ms = r.measures, last = ms.at(-1), prev = ms.at(-2), first = ms[0];
-  const wpts = ms.filter((m) => m.weight).map((m) => ({ d: m.day, v: +m.weight }));
   const delta = (k) => { if (!last || last[k] == null || prev?.[k] == null) return ''; const df = last[k] - prev[k]; return `<em class="${df === 0 ? '' : df < 0 ? 'dn' : 'upx'}" dir="ltr">${df > 0 ? '+' : ''}${n1(df)}</em>`; };
   app.innerHTML = `${head}
   ${last ? `<section class="card"><div class="ch-h"><h2>מדידה אחרונה</h2><span class="mt">${heDate(last.day, { day: 'numeric', month: 'long', year: 'numeric' })}</span></div>
     <div class="mgrid2">${Object.keys(MLAB).filter((k) => last[k] != null).map((k) => `<div><span>${MLAB[k][0]}</span><b>${n1(last[k])}<small>${MLAB[k][1]}</small></b>${delta(k)}</div>`).join('')}</div>
     ${first && first !== last && first.weight && last.weight ? `<p class="mt">מאז ${shortDate(first.day)}: <b dir="ltr">${last.weight - first.weight > 0 ? '+' : ''}${n1(last.weight - first.weight)} ק"ג</b></p>` : ''}
     ${r.next_due ? `<p class="mt">המדידה הבאה המומלצת: ${heDate(r.next_due, { day: 'numeric', month: 'long' })} — בלי תזכורות יומיות</p>` : ''}</section>` : ''}
-  <section class="card"><div class="ch-h"><h2>משקל</h2></div>${areaChart(wpts, 'weight')}</section>
+  ${r.next_due && r.next_due <= todayISO() ? `<div class="callout">${ic('ruler')}<p>הגיע הזמן למדידת היקפים (בערך פעם ב-6 שבועות). זה לוקח 2 דקות עם סרט מדידה.</p></div>` : ''}
+  ${first && last && first !== last ? `<section class="card"><h2>שינוי מאז ${shortDate(first.day)}</h2><div class="mgrid2">${Object.keys(MLAB).filter((k) => k !== 'weight' && first[k] != null && last[k] != null).map((k) => { const df = last[k] - first[k]; return `<div><span>${MLAB[k][0]}</span><b class="${df < 0 ? 'dn' : df > 0 ? 'upx' : ''}" dir="ltr">${df > 0 ? '+' : ''}${n1(df)}<small>ס"מ</small></b></div>`; }).join('')}</div></section>` : ''}
   <details class="card add-m" ${ms.length ? '' : 'open'}><summary><h2>${ic('plus')}מדידה חדשה</h2></summary><form id="msF"><div class="grid2">${Object.entries(MLAB).map(([k, [l, u]]) => `<label class="f">${l} <small>(${u})</small><input class="inp" name="${k}" type="number" step="0.1" min="0" inputmode="decimal" placeholder="${last?.[k] ?? ''}"></label>`).join('')}
-    <label class="f">תאריך<input class="inp" name="day" type="date" value="${todayISO()}" max="${todayISO()}"></label><label class="f">תמונה (לא חובה)<input class="inp" name="photo" type="file" accept="image/*"></label></div>
+    <label class="f">תאריך<input class="inp" name="day" type="date" value="${todayISO()}" max="${todayISO()}"></label><label class="f">תמונה (לא חובה · נשמרת רק במכשיר)<input class="inp" name="photo" type="file" accept="image/*"></label></div>
     <label class="f">הערה<input class="inp" name="note" maxlength="200"></label><button class="btn pri wide" style="margin-top:12px">שמירת מדידה</button></form></details>
-  <section class="card"><h2>השבוע</h2><div class="stats"><div><span>ממוצע קלוריות</span><b>${n0(wk.avg.kcal)}</b></div><div><span>ממוצע חלבון</span><b>${n0(wk.avg.protein)}</b></div><div><span>אימונים</span><b>${wk.workouts}</b></div><div><span>ימים מתועדים</span><b>${wk.logged_days}/7</b></div></div>
-    ${wk.improving.length ? `<p class="mt">משתפר ב: ${wk.improving.map(esc).join(', ')}</p>` : ''}${wk.points.map((x) => `<p class="mt">• ${esc(x)}</p>`).join('')}<a class="link" href="#/summary">סיכום תקופתי מלא</a></section>
   <div class="sec-h"><h2>כל המדידות</h2></div>
   <section class="card list">${ms.slice().reverse().map((m) => `<div class="li"><div class="t"><b>${heDate(m.day, { day: 'numeric', month: 'short', year: 'numeric' })}</b><small>${Object.keys(MLAB).filter((k) => m[k] != null).map((k) => `${MLAB[k][0]} ${n1(m[k])}`).join(' · ')}${m.note ? ' · ' + esc(m.note) : ''}</small></div>
     ${m.photo ? `<button class="x" data-a="photo" data-v="${m.id}" aria-label="תמונה">${ic('img')}</button>` : ''}<button class="x" data-a="delMeasure" data-v="${m.id}" aria-label="מחיקה">${ic('trash')}</button></div>`).join('') || '<div class="empty sm">אין מדידות</div>'}</section>`;
@@ -567,7 +534,7 @@ function shrink(file) {
 }
 async function viewSummary() {
   const s = await api('/api/fit/period');
-  app.innerHTML = `${top('סיכום תקופתי', 'מגמות לאורך זמן', '', '#/body?t=measures')}
+  app.innerHTML = `${top('סיכום תקופתי', 'מגמות לאורך זמן', '', '#/body?t=week')}
   <section class="card"><h2>שינוי מאז המדידה הראשונה</h2>${Object.keys(s.diff).length ? `<div class="mgrid2">${Object.entries(s.diff).map(([k, v]) => `<div><span>${MLAB[k]?.[0] || esc(k)}</span><b dir="ltr">${v > 0 ? '+' : ''}${n1(v)}<small>${MLAB[k]?.[1] || ''}</small></b></div>`).join('')}</div>` : '<p class="mt">צריך לפחות שתי מדידות.</p>'}</section>
   <section class="card"><h2>תזונה לפי חודש</h2>${s.nutrition_by_month.length ? `<div class="list">${s.nutrition_by_month.map((m) => `<div class="li"><div class="t"><b>${m.mon}</b><small>${m.days} ימים מתועדים</small></div><div class="v">${n0(m.kcal)}<small>קק"ל · ${n0(m.protein)} ח' ביום</small></div></div>`).join('')}</div>` : '<p class="mt">עוד אין נתונים.</p>'}</section>
   <section class="card"><h2>אימונים לפי חודש</h2>${s.workouts_by_month.length ? `<div class="list">${s.workouts_by_month.map((m) => `<div class="li"><div class="t"><b>${m.mon}</b></div><div class="v">${m.n}<small>אימונים</small></div></div>`).join('')}</div>` : '<p class="mt">עוד אין נתונים.</p>'}</section>
@@ -575,13 +542,13 @@ async function viewSummary() {
 }
 
 // ---------------------------------------------------------------- AI Coach
-const QUICK = ['איך אני היום?', 'כמה חלבון נשאר לי?', 'האם כדאי להתאמן היום?', 'איך הייתה ההתאוששות שלי?', 'איך התקדמתי השבוע?', 'כמה הוצאתי היום?', 'מה כדאי לי לאכול עכשיו?'];
+const QUICK = ['כמה קלוריות וחלבון נשארו לי היום?', 'האם היום אני אמור להתאמן?', 'האם אני באמת יורד במשקל?', 'למה המשקל שלי לא משתנה?', 'כמה אכלתי השבוע בממוצע?', 'האם אני מתקדם באימונים?', 'מה כדאי לי לשפר?', 'מה כדאי לי לאכול עכשיו?'];
 async function viewCoach() {
   const h = await api('/api/fit/coach');
   const ai = h.ai || {}, on = ai.status === 'connected';
-  app.innerHTML = `${top('Coach', on ? 'Gemini · עונה מהנתונים שלך' : 'עונה מהנתונים שלך · מבוסס כללים', gearBtn)}
-  <div class="chat" id="chat">${h.messages.length ? h.messages.map(bubble).join('') : `<div class="coach-hi">${ic('spark')}<b>שלום! אני המאמן שלך.</b><span>אני רואה את הארוחות, האימונים, המדידות וההתאוששות שלך — ועונה רק מהם. אם חסר לי נתון, אגיד.</span></div>`}</div>
-  ${on ? '' : `<p class="mt center">${esc(ai.label || 'בלי מודל שפה — עונה על השאלות הנפוצות.')}${LOCAL ? ' · <a href="#/settings">הוספת מפתח Gemini</a>' : ''}</p>`}
+  app.innerHTML = `${top('המאמן', on ? 'Claude · עונה מתוך הנתונים שלך' : 'מבוסס כללים · עונה מתוך הנתונים שלך', gearBtn)}
+  <div class="chat" id="chat">${h.messages.length ? h.messages.map(bubble).join('') : `<div class="coach-hi">${ic('spark')}<b>היי, אני המאמן שלך.</b><span>אני רואה את הארוחות, השקילות, המדידות, ימי האימון והאימונים שלך — ועונה רק מהם. אם חסר לי נתון, אגיד את זה.</span></div>`}</div>
+  ${on ? '' : `<p class="mt center">${esc(ai.label || '')}</p>`}
   <div class="composer"><div class="chips scroll">${QUICK.map((q) => `<button class="chip" data-a="ask" data-v="${esc(q)}">${esc(q)}</button>`).join('')}</div>
     <form id="askF" class="row"><textarea class="inp" name="q" rows="1" placeholder="שאלו על היום, האימונים או התזונה" required maxlength="2000"></textarea><button class="send" aria-label="שליחה">${ic('send')}</button></form></div>`;
   const ta = $('#askF textarea');
@@ -590,7 +557,7 @@ async function viewCoach() {
   $('#askF').onsubmit = (e) => { e.preventDefault(); const q = ta.value.trim(); if (q) { ta.value = ''; ta.style.height = 'auto'; ask(q); } };
   scrollChat();
 }
-const bubble = (m) => `<div class="msg ${m.role === 'user' ? 'me' : 'bot'}"><p>${esc(m.text)}</p>${m.role !== 'user' && m.meta?.used?.length ? `<div class="used">${m.meta.used.map((u) => `<span>${esc(u)}</span>`).join('')}</div>` : ''}</div>`;
+const bubble = (m) => `<div class="msg ${m.role === 'user' ? 'me' : 'bot'}"><p>${esc(m.text)}</p>${m.role !== 'user' && m.meta?.engine === 'rules' ? '<span class="eng">מנוע כללים</span>' : ''}${m.role !== 'user' && m.meta?.used?.length ? `<div class="used">${m.meta.used.map((u) => `<span>${esc(u)}</span>`).join('')}</div>` : ''}</div>`;
 const scrollChat = () => requestAnimationFrame(() => window.scrollTo({ top: document.body.scrollHeight, behavior: reduce ? 'auto' : 'smooth' }));
 async function ask(q) {
   if (S.coachBusy) return;
@@ -601,52 +568,45 @@ async function ask(q) {
   try {
     const r = await api('/api/fit/coach', { method: 'POST', body: { q } });
     $('#typing')?.remove();
-    c.insertAdjacentHTML('beforeend', bubble({ role: 'coach', text: r.answer + (r.question ? '\n' + r.question : ''), meta: { used: r.used } }) + (r.engine_error ? `<p class="mt center">${esc(r.engine_error)}</p>` : ''));
+    c.insertAdjacentHTML('beforeend', bubble({ role: 'coach', text: r.answer + (r.question ? '\n' + r.question : ''), meta: { used: r.used, engine: r.engine } }) + (r.engine_error ? `<p class="mt center">${esc(r.engine_error)}</p>` : ''));
   } catch { $('#typing')?.remove(); } finally { S.coachBusy = false; scrollChat(); }
 }
 
 // ---------------------------------------------------------------- עוד: הגדרות, היסטוריה, חיבורים, גיבוי
 async function viewMore() {
-  const row = (href, icon, t, s, a = '') => `<${href ? `a href="${href}"` : `button data-a="${a}"`} class="mrow">${ic(icon)}<div><b>${t}</b><small>${s}</small></div>${ic('fwd', 'chev')}</${href ? 'a' : 'button'}>`;
-  app.innerHTML = `${top('עוד', LOCAL ? 'הנתונים שמורים באייפון שלך' : esc(S.me.user.email || ''), '', '#/home')}
-  <section class="card list">${row('#/settings', 'user', 'פרופיל, יעדים ומפתחות', 'גיל, גובה, יעדים יומיים' + (LOCAL ? ', Gemini ו-USDA' : ''))}${row('#/history', 'cal', 'היסטוריה', 'כל יום שתועד: ארוחות, אימונים, מדידות')}
-    ${row('#/summary', 'chart', 'סיכום תקופתי', 'שינויים לאורך חודשים')}${row('#/connect', 'link', 'חיבורים', 'WHOOP · Apple Health · מאגרי תזונה · Coach')}
-    ${row('', 'db', 'גיבוי ושחזור', LOCAL ? 'שמירת קובץ גיבוי, או שחזור ממנו' : 'ייצוא כל הנתונים', 'backup')}${row('', 'phone', 'התקנה באייפון', 'הוספה למסך הבית', 'install')}
-    ${LOCAL ? '' : row('', 'out', 'יציאה', 'הנתונים נשארים בשרת', 'logout')}</section>
-  <p class="mt center">MY FIT · ${LOCAL ? 'מצב אישי באייפון (בלי שרת)' : 'מחובר לשרת'}</p>`;
+  const st = S.me.storage || {};
+  const row = (href, icon, t, sub, a = '') => `<${href ? `a href="${href}"` : `button data-a="${a}"`} class="mrow">${ic(icon)}<div><b>${t}</b><small>${sub}</small></div>${ic('fwd', 'chev')}</${href ? 'a' : 'button'}>`;
+  app.innerHTML = `${top('עוד', st.cloud ? 'הנתונים נשמרים בענן הפרטי שלך' : 'הנתונים נשמרים במכשיר', '', '#/home')}
+  <section class="card list">${row('#/settings', 'user', 'פרופיל, יעדים וימי אימון', 'גיל, גובה, יעדים יומיים, ימי אימון בשבוע')}${row('#/history', 'cal', 'היסטוריה', 'כל יום שתועד: ארוחות, אימונים, שקילות, מדידות')}
+    ${row('#/body?t=week', 'chart', 'סיכום שבועי', 'ממוצעים, אימונים, משקל ומה לשפר')}${row('#/summary', 'list', 'סיכום תקופתי', 'שינויים לאורך חודשים')}
+    ${row('', 'db', 'גיבוי', 'שמירת עותק של כל הנתונים לקובץ, או שחזור ממנו', 'backup')}</section>
+  <section class="card"><h2>איפה הנתונים שלי?</h2><p class="mt">${st.cloud ? 'כל מה שאתה מזין נשמר בענן, באזור פרטי שרק אתה רואה — גם אחרי סגירה, ומכל מכשיר שבו אתה מחובר ל-Claude. תמונות התקדמות נשמרות רק במכשיר.' : esc(st.note || 'הנתונים נשמרים במכשיר הזה בלבד. כדאי לשמור קובץ גיבוי מדי פעם.')}</p>
+    <p class="mt">ערכים תזונתיים: טבלת USDA מובנית (${S.me.foods_builtin || 90} מזונות) + מזונות שאתה מוסיף מהתווית. בלי חיבורים חיצוניים, בלי שעונים ובלי הרשאות.</p></section>
+  <p class="mt center">MY FIT</p>`;
 }
 async function viewSettings() {
-  const p = S.me.profile, t = p.targets, st = S.me.settings || {};
+  const p = S.me.profile, t = p.targets, td = new Set(p.train_days || []);
   app.innerHTML = `${top('פרופיל ויעדים', '', '', '#/more')}
-  <form id="pF"><section class="card"><h2>פרטים</h2><div class="grid2">
-    <label class="f">שם<input class="inp" name="name" value="${esc(p.name || S.me.user.name || '')}" maxlength="40"></label><label class="f">גיל<input class="inp" name="age" type="number" min="10" max="100" value="${p.age}"></label>
-    <label class="f">גובה (ס"מ)<input class="inp" name="height_cm" type="number" min="100" max="250" value="${p.height_cm}"></label>
-    <label class="f">מין<select class="inp" name="sex"><option value="male" ${p.sex === 'male' ? 'selected' : ''}>זכר</option><option value="female" ${p.sex === 'female' ? 'selected' : ''}>נקבה</option></select></label>
-    <label class="f">אימונים בשבוע<input class="inp" name="workouts_per_week" type="number" min="0" max="14" value="${p.workouts_per_week}"></label><label class="f">מדידה כל (ימים)<input class="inp" name="measure_every_days" type="number" min="7" max="180" value="${p.measure_every_days || 42}"></label></div>
-    <p class="mt">המשקל מתעדכן מהמדידות (במסך "גוף").</p></section>
+  <form id="pF"><section class="card"><h2>ימי אימון</h2><p class="mt">בימים המסומנים האפליקציה תציג "יום אימון", ובשאר "יום מנוחה". היעדים זהים בשניהם.</p>
+    <div class="wdays">${WD.map((n, i) => `<label class="wd"><input type="checkbox" name="td" value="${i}" ${td.has(i) ? 'checked' : ''}><span>${n}</span></label>`).join('')}</div></section>
   <section class="card"><h2>יעדים יומיים</h2><div class="grid2">
     <label class="f">קלוריות מינימום<input class="inp" name="kcal_min" type="number" value="${t.kcal_min}"></label><label class="f">קלוריות מקסימום<input class="inp" name="kcal_max" type="number" value="${t.kcal_max}"></label>
     <label class="f">חלבון (ג')<input class="inp" name="protein" type="number" value="${t.protein}"></label><label class="f">פחמימות (ג')<input class="inp" name="carbs" type="number" value="${t.carbs}"></label>
     <label class="f">שומן (ג')<input class="inp" name="fat" type="number" value="${t.fat}"></label></div>
-    <p class="mt">המערכת לא משנה יעדים לבד — רק אתה. אימון לא מוסיף קלוריות ליעד.</p></section>
+    <p class="mt">המערכת לא משנה יעדים לבד — רק אתה. אימון לא מוסיף קלוריות ליעד, ויום מנוחה לא מוריד.</p></section>
+  <section class="card"><h2>פרטים</h2><div class="grid2">
+    <label class="f">שם<input class="inp" name="name" value="${esc(p.name || S.me.user.name || '')}" maxlength="40"></label><label class="f">גיל<input class="inp" name="age" type="number" min="10" max="100" value="${p.age}"></label>
+    <label class="f">גובה (ס"מ)<input class="inp" name="height_cm" type="number" min="100" max="250" value="${p.height_cm}"></label>
+    <label class="f">מין<select class="inp" name="sex"><option value="male" ${p.sex === 'male' ? 'selected' : ''}>זכר</option><option value="female" ${p.sex === 'female' ? 'selected' : ''}>נקבה</option></select></label>
+    <label class="f">מדידת היקפים כל (ימים)<input class="inp" name="measure_every_days" type="number" min="7" max="180" value="${p.measure_every_days || 42}"></label></div>
+    <p class="mt">המשקל מתעדכן מהשקילות (במסך "התקדמות").</p></section>
   <button class="btn pri wide">שמירה</button></form>
-  ${LOCAL ? `<form id="kF"><section class="card"><h2>מפתחות (נשמרים רק באייפון)</h2>
-    <label class="f">מפתח Gemini — כדי שהמאמן יענה על כל שאלה <small>${st.gemini_key ? '· שמור ✓' : '· לא הוגדר'}</small><input class="inp" name="gemini_key" type="password" autocomplete="off" placeholder="${st.gemini_key ? 'להחלפה — הדביקו מפתח חדש' : 'מדביקים כאן את המפתח מ-aistudio.google.com'}"></label>
-    <label class="f">מפתח USDA — מסיר את מגבלת 30 החיפושים בשעה <small>${st.usda_key ? '· שמור ✓' : '· מפתח ציבורי'}</small><input class="inp" name="usda_key" type="password" autocomplete="off" placeholder="לא חובה"></label>
-    <p class="mt">המפתחות נשמרים רק באייפון ונשלחים רק ל-Google (Gemini) או ל-USDA. הם לא מוצגים שוב אחרי שמירה.</p>
-    <div class="grid2"><button class="btn pri">שמירת מפתחות</button><button class="btn sec" type="button" data-a="clearKeys">מחיקת מפתחות</button></div></section></form>` : ''}
   <section class="card"><h2>המטרות שלך</h2>${(p.goals || []).map((gg) => `<p class="goal">${ic('check')}${esc(gg)}</p>`).join('')}</section>`;
   $('#pF').onsubmit = async (e) => {
-    e.preventDefault(); const f = Object.fromEntries(new FormData(e.target));
-    const body = { name: f.name || null, age: +f.age, height_cm: +f.height_cm, sex: f.sex, workouts_per_week: +f.workouts_per_week, measure_every_days: +f.measure_every_days,
+    e.preventDefault(); const fd = new FormData(e.target), f = Object.fromEntries(fd);
+    const body = { name: f.name || null, age: +f.age, height_cm: +f.height_cm, sex: f.sex, measure_every_days: +f.measure_every_days, train_days: fd.getAll('td').map(Number),
       targets: { kcal_min: +f.kcal_min, kcal_max: +f.kcal_max, protein: +f.protein, carbs: +f.carbs, fat: +f.fat } };
     try { const np = await api('/api/fit/profile', { method: 'PUT', body }); S.me.profile = np; if (np.name) S.me.user.name = np.name; celebrate('נשמר'); } catch { /* */ }
-  };
-  if (LOCAL) $('#kF').onsubmit = async (e) => {
-    e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)), body = {};
-    for (const k of ['gemini_key', 'usda_key']) if (String(f[k]).trim()) body[k] = String(f[k]).trim();
-    if (!Object.keys(body).length) { toast('לא הודבק מפתח'); return; }
-    await api('/api/fit/settings', { method: 'PUT', body }); S.me = await api('/api/fit/me'); celebrate('המפתחות נשמרו'); render();
   };
 }
 async function viewHistory(p) {
@@ -659,43 +619,11 @@ async function viewHistory(p) {
   const h = await api('/api/fit/history?day=' + day);
   app.innerHTML = `${top(heDate(day, { day: 'numeric', month: 'long' }), heDate(day, { weekday: 'long', year: 'numeric' }), '', '#/history')}
   <section class="card"><div class="stats"><div><span>קלוריות</span><b>${n0(h.intake.kcal)}</b></div><div><span>חלבון</span><b>${n0(h.intake.protein)}</b></div><div><span>פחמימות</span><b>${n0(h.intake.carbs)}</b></div><div><span>שומן</span><b>${n0(h.intake.fat)}</b></div></div>
-    <div class="grid2" style="margin-top:12px"><button class="btn sec sm" data-a="openDay" data-v="${day}">${ic('food')}עריכת ארוחות</button><button class="btn sec sm" data-a="manualDay" data-v="${day}">${ic('edit')}נתוני גוף</button></div></section>
+    <button class="btn sec sm" style="margin-top:12px" data-a="openDay" data-v="${day}">${ic('food')}עריכת ארוחות היום הזה</button></section>
   <section class="card"><h2>ארוחות</h2>${h.meals.length ? `<div class="list">${h.meals.flatMap((m) => m.items.map((i) => `<div class="li"><div class="t"><b>${esc(i.name)}</b><small>${esc(m.time || '')} · ${n1(i.grams)} ג' · ${esc(i.source)}</small></div><div class="v">${n0(i.kcal)}<small>${n1(i.protein)} ח'</small></div></div>`)).join('')}</div>` : '<p class="mt">אין ארוחות.</p>'}</section>
   <section class="card"><h2>אימונים</h2>${h.workouts.length ? h.workouts.map((w) => `<p><b>${esc(w.title)}</b> <span class="mt">${w.sets.length} סטים${w.minutes ? ' · ' + n0(w.minutes) + ' דק׳' : ''}</span></p>`).join('') : '<p class="mt">אין אימונים.</p>'}</section>
-  <section class="card"><h2>פעילות והתאוששות</h2>${h.activity.filter((x) => x.kind !== 'workout').length ? `<div class="list">${h.activity.filter((x) => x.kind !== 'workout').map((x) => `<div class="li"><div class="t"><b>${esc(MET[x.kind]?.[0] || ({ active_kcal: 'קלוריות פעילות' })[x.kind] || x.kind)}</b><small>${SRC_HE[x.source] || esc(x.source)}</small></div><div class="v">${n1(x.value)}</div></div>`).join('')}</div>` : '<p class="mt">אין נתונים.</p>'}</section>
+  ${h.weighins?.length ? `<section class="card"><h2>שקילות</h2>${h.weighins.map((w) => `<p class="mt">${esc(w.time || '')} · <b>${n1(w.kg)} ק"ג</b></p>`).join('')}</section>` : ''}
   ${h.measures.length ? `<section class="card"><h2>מדידות</h2>${h.measures.map((m) => `<p class="mt">${Object.keys(MLAB).filter((k) => m[k] != null).map((k) => `${MLAB[k][0]} ${n1(m[k])}`).join(' · ')}</p>`).join('')}</section>` : ''}`;
-}
-async function viewConnect(p) {
-  const s = await api('/api/fit/sources');
-  if (p.get('whoop') === 'ok') toast('WHOOP חובר והנתונים סונכרנו');
-  if (p.get('whoop') === 'failed' || p.get('whoop') === 'denied') toast('החיבור ל-WHOOP לא הושלם');
-  const W = s.whoop, Ap = s.apple, st = S.me.settings || {};
-  if (LOCAL) {
-    app.innerHTML = `${top('חיבורים', 'מה מחובר ומה דורש שרת', '', '#/more')}
-    <section class="card"><div class="row"><h2 class="grow">WHOOP</h2><span class="pill m">דורש שרת</span></div><p class="mt">${esc(W.label || 'חיבור אוטומטי ל-WHOOP דורש שרת')}.</p><button class="btn ghost sm" data-a="manual" data-v="recovery,sleep,strain,resting_hr,hrv">${ic('plus')}הזנת התאוששות ושינה</button></section>
-    <section class="card"><div class="row"><h2 class="grow">Apple Health</h2><span class="pill m">דורש שרת</span></div><p class="mt">${esc(Ap.label || 'סנכרון אוטומטי דורש שרת')}.${Ap.healthkit_direct ? ' ' + esc(Ap.healthkit_direct) + '.' : ''}</p><button class="btn ghost sm" data-a="manual" data-v="steps,active_kcal">${ic('plus')}הזנת צעדים ופעילות</button></section>
-    <section class="card"><div class="row"><h2 class="grow">מאגרי תזונה</h2><span class="pill g">מחובר</span></div><p class="mt">USDA FoodData Central (ערכים ל-100 גרם) ו-Open Food Facts (ברקודים), ישירות מהאייפון.${st.usda_key ? ' עם המפתח האישי שלך.' : ' במפתח הציבורי (30 חיפושים בשעה).'}</p></section>
-    <section class="card"><div class="row"><h2 class="grow">Coach (Gemini)</h2><span class="pill ${st.gemini_key ? 'g' : 'm'}">${st.gemini_key ? 'מחובר' : 'לא הוגדר'}</span></div><p class="mt">${st.gemini_key ? 'עונה על כל שאלה, רק מהנתונים שלך.' : 'בלי מפתח עונה על השאלות הנפוצות. מפתח חינמי מוסיפים ב<a href="#/settings">הגדרות</a>.'}</p></section>`;
-    return;
-  }
-  app.innerHTML = `${top('חיבורים', 'רק נתונים שהתקבלו בפועל מוצגים', '', '#/more')}
-  <section class="card"><div class="row"><h2 class="grow">WHOOP</h2><span class="pill ${W.status === 'connected' ? 'g' : 'm'}">${{ connected: 'מחובר', not_connected: 'לא מחובר', not_configured: 'לא מוגדר בשרת' }[W.status] || ''}</span></div>
-    ${W.status === 'connected' ? `<p class="mt">סנכרון אחרון: ${esc(W.last_sync || '—')}${W.last_error ? ' · ' + esc(W.last_error) : ''}</p><div class="row"><button class="btn ghost sm" data-a="whoopSync">סנכרון עכשיו</button><button class="link danger" data-a="whoopOff">ניתוק</button></div>`
-      : W.status === 'not_connected' ? '<a class="btn pri sm" href="/api/fit/whoop/connect">חיבור ל-WHOOP</a><p class="mt">תועברו לדף ההתחברות הרשמי של WHOOP ותאשרו אילו נתונים לשתף.</p>'
-        : `<p class="mt">כדי לחבר צריך פעם אחת ליצור אפליקציה בפורטל המפתחים של WHOOP ולהגדיר בשרת ${esc(W.needs)}.</p>`}
-    <p class="mt">מקבל: אימונים וקלוריות באימון, דופק, שינה, התאוששות, HRV ו-Strain.</p></section>
-  <section class="card"><div class="row"><h2 class="grow">Apple Health</h2><span class="pill ${Ap.status === 'receiving' ? 'g' : 'm'}">${Ap.status === 'receiving' ? `מקבל נתונים · ${Ap.records} רשומות` : 'לא מחובר'}</span></div>
-    <p class="mt">${esc(Ap.healthkit_direct)}. במקום זה יש שתי דרכים שעובדות:</p>
-    <p><b>1. סנכרון יומי אוטומטי (קיצור דרך באייפון)</b></p>
-    <ol class="steps"><li>אפליקציית <b>קיצורים</b> ← אוטומציה ← שעה ביום (למשל 22:00).</li><li>"מצא דגימות בריאות": צעדים, אנרגיה פעילה, משקל — של היום.</li><li>"קבל תוכן של כתובת URL": POST, גוף JSON עם <code>steps</code>, <code>active_kcal</code>, <code>weight</code>.</li><li>הכתובת האישית שלכם:</li></ol>
-    <div class="code" id="ingUrl">${esc(s.ingest_url)}</div><div class="row" style="margin-top:8px"><button class="btn ghost sm" data-a="copyUrl">העתקה</button><button class="link" data-a="rotate">כתובת חדשה</button></div>
-    ${Ap.shortcut ? `<p class="mt">קליטה אחרונה מקיצור הדרך: ${esc(Ap.shortcut.last)}</p>` : ''}
-    <p><b>2. ייבוא קובץ מאפליקציית Health</b></p><p class="mt">Health ← תמונת הפרופיל ← ייצוא כל נתוני הבריאות ← שמירה בקבצים, ואז לבחור כאן:</p>
-    <input class="inp" type="file" id="apF" accept=".zip,.xml"><div id="apR" class="mt"></div></section>`;
-  $('#apF').onchange = async (e) => {
-    const f = e.target.files[0]; if (!f) return; $('#apR').textContent = 'מעבד את הקובץ… (קובץ גדול יכול לקחת דקה)';
-    try { const r = await api('/api/fit/apple/import', { method: 'POST', body: f, raw: true }); $('#apR').textContent = `נקלטו ${r.days} ימים, ${r.workouts} אימונים, ${r.weights} מדידות משקל (מ-${r.since}).`; } catch { $('#apR').textContent = ''; }
-  };
 }
 function download(name, text) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = name; document.body.appendChild(a); a.click();
@@ -704,12 +632,49 @@ function download(name, text) {
 
 // ---------------------------------------------------------------- פעולות (data-a)
 const A = {
-  authMode: (b, v) => showAuth(v),
   go: (b, v) => { location.hash = v; },
   goToday: () => { S.day = todayISO(); render(); },
   day: (b, v) => { S.day = shift(S.day, +v); if (S.day > todayISO()) S.day = todayISO(); S.draft = null; render(); },
-  manual: (b, v) => manualSheet(location.hash.startsWith('#/body') || location.hash.startsWith('#/connect') ? todayISO() : S.day, v ? v.split(',') : null),
-  manualDay: (b, v) => manualSheet(v),
+  startToday: async () => {
+    if (live.get()) { location.hash = '#/train'; return; }
+    const tp = await api('/api/fit/templates');
+    if (!tp.templates.length) { live.set(newLive(false)); location.hash = '#/train'; render(); return; }
+    sheet('איזה אימון היום?', `<div class="list">${tp.templates.map((t) => `<button class="li" data-a="tplStart" data-v="${t.id}" data-close><div class="t"><b>${esc(t.name)}</b><small>${t.exercises.length} תרגילים</small></div>${ic('play')}</button>`).join('')}
+      <button class="li" data-a="freeStart" data-close><div class="t"><b>אימון חופשי</b><small>מוסיפים תרגילים תוך כדי</small></div>${ic('play')}</button></div>`);
+  },
+  freeStart: () => { live.set(newLive(false)); if (location.hash === '#/train') render(); else location.hash = '#/train'; },
+  tplStart: async (b, v) => {
+    const [tp, wo] = await Promise.all([api('/api/fit/templates'), api('/api/fit/workouts')]);
+    const t = tp.templates.find((x) => x.id === +v); if (!t) return;
+    const w = newLive(false); w.title = t.name; w.groups = t.groups || []; w.ex = fromPlan(t, wo.last); live.set(w);
+    if (location.hash === '#/train') render(); else location.hash = '#/train';
+  },
+  tplEdit: async (b, v) => {
+    const tp = await api('/api/fit/templates'), t = tp.templates.find((x) => x.id === +v) || { name: '', exercises: [{ name: '', sets: 3, reps: '8-12' }] };
+    const exRow = (e) => `<div class="tex"><input class="inp" name="ex" list="exList2" value="${esc(e.name)}" placeholder="תרגיל" maxlength="60"><input class="inp" name="sets" type="number" min="1" max="10" value="${e.sets}" aria-label="סטים"><input class="inp" name="reps" value="${esc(e.reps)}" maxlength="12" aria-label="חזרות"></div>`;
+    sheet(v ? 'עריכת תוכנית' : 'תוכנית חדשה', `<form id="tF"><label class="f">שם התוכנית<input class="inp" name="name" value="${esc(t.name)}" required maxlength="60" placeholder="למשל: חזה וכתפיים"></label>
+      <div class="tex th"><span>תרגיל</span><span>סטים</span><span>חזרות</span></div><div id="texs">${t.exercises.map(exRow).join('')}</div>
+      <datalist id="exList2">${COMMON_EX.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
+      <button class="btn ghost sm" type="button" id="tAdd">${ic('plus')}עוד תרגיל</button>
+      <div class="grid2" style="margin-top:14px">${v ? '<button class="btn sec" type="button" id="tDel">מחיקת תוכנית</button>' : '<button class="btn sec" type="button" data-close>ביטול</button>'}<button class="btn pri">שמירה</button></div></form>`, (el, close) => {
+      $('#tAdd', el).onclick = () => $('#texs', el).insertAdjacentHTML('beforeend', exRow({ name: '', sets: 3, reps: '8-12' }));
+      const del = $('#tDel', el);
+      if (del) del.onclick = async () => { close(); if (!(await confirmSheet(`למחוק את התוכנית "${t.name}"? אימונים שכבר נשמרו לא יימחקו`, 'מחיקה'))) return; await api('/api/fit/templates/' + v, { method: 'DELETE' }); toast('התוכנית נמחקה'); render(); };
+      $('#tF', el).onsubmit = async (e) => {
+        e.preventDefault(); const fd = new FormData(e.target), n = fd.getAll('ex'), st = fd.getAll('sets'), rp = fd.getAll('reps');
+        const body = { name: fd.get('name'), exercises: n.map((x, i) => ({ name: x, sets: +st[i], reps: rp[i] })).filter((x) => x.name.trim()) };
+        try { await api('/api/fit/templates' + (v ? '/' + v : ''), { method: v ? 'PUT' : 'POST', body }); close(); celebrate('התוכנית נשמרה'); render(); } catch { /* */ }
+      };
+    });
+  },
+  weigh: () => {
+    sheet('שקילה', `<form id="qwF"><label class="f">משקל (ק"ג)<input class="inp big-in" name="kg" type="number" step="0.1" min="30" max="300" inputmode="decimal" required autofocus placeholder="${S.me.profile ? '' : ''}"></label>
+      <div class="grid2"><label class="f">תאריך<input class="inp" name="day" type="date" value="${todayISO()}" max="${todayISO()}"></label><label class="f">שעה<input class="inp" name="time" type="time" value="${hm()}"></label></div>
+      <p class="mt">הכי מדויק: בבוקר, לפני אוכל ושתייה. מסתכלים על הממוצע השבועי, לא על מספר בודד.</p><button class="btn pri wide">שמירה</button></form>`, (el, close) => {
+      $('#qwF', el).onsubmit = async (e) => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)); try { const r = await api('/api/fit/weight', { method: 'POST', body: { kg: +f.kg, day: f.day, time: f.time } }); close(); celebrate('השקילה נשמרה', `${n1(r.kg)} ק"ג`); render(); } catch { /* */ } };
+    });
+  },
+  delWeigh: async (b, v) => { if (!(await confirmSheet('למחוק את השקילה?', 'מחיקה'))) return; await api('/api/fit/weight/' + v, { method: 'DELETE' }); toast('נמחק'); render(); },
   openDay: (b, v) => { S.day = v; location.hash = '#/food'; },
   foodMode: (b, v) => { location.hash = `#/food?m=${v}`; },
   pickOpt: (b, v) => { const o = S._opts[+v]; S.draft = [{ name: o.name, grams: null, state: null, ask: ['כמה גרם אכלת?'], options: [o], pick: 0 }]; render(); },
@@ -731,20 +696,20 @@ const A = {
       $('#eF', el).onsubmit = async (e) => { e.preventDefault(); try { await api('/api/fit/items/' + id, { method: 'PATCH', body: { grams: +new FormData(e.target).get('g') } }); close(); toast('עודכן'); render(); } catch { /* */ } };
     });
   },
-  delItem: async (b, v) => { if (!confirm('למחוק את הפריט?')) return; await api('/api/fit/items/' + v, { method: 'DELETE' }); toast('נמחק'); render(); },
+  delItem: async (b, v) => { if (!(await confirmSheet('למחוק את הפריט מהיומן?', 'מחיקה'))) return; await api('/api/fit/items/' + v, { method: 'DELETE' }); toast('נמחק'); render(); },
   pastWo: () => { live.set(newLive(true)); render(); },
   editWo: async (b, v) => { const d = await api('/api/fit/workouts'); const w = d.workouts.find((x) => x.id === +v); if (!w) return; live.set(newLive(true, w)); render(); },
-  delWo: async (b, v) => { if (!confirm('למחוק את האימון?')) return; await api('/api/fit/workouts/' + v, { method: 'DELETE' }); toast('נמחק'); render(); },
+  delWo: async (b, v) => { if (!(await confirmSheet('למחוק את האימון?', 'מחיקה'))) return; await api('/api/fit/workouts/' + v, { method: 'DELETE' }); toast('נמחק'); render(); },
   exChart: async (b, v) => {
     const pr = await api('/api/fit/progress'), x = pr.exercises.find((e) => e.exercise === v); if (!x) return;
     MET._ex = [v, 'ק"ג (כוח משוער)', 'var(--kcal)'];
     sheet(v, `${areaChart(x.series.map((s) => ({ d: s.day, v: s.e1rm })), '_ex')}<div class="stats"><div><span>שיא</span><b dir="ltr">${x.pr ? `${n1(x.pr.weight)}×${x.pr.reps}` : '—'}</b></div><div><span>אימונים</span><b>${x.sessions}</b></div><div><span>מגמה</span><b>${esc(x.trend)}</b></div></div>
       <p class="mt">הגרף מציג כוח משוער לחזרה אחת (נוסחת Epley) — מדד להשוואה בין אימונים, לא מקסימום אמיתי.</p>`);
   },
-  cancelLive: () => { const w = live.get(); if (w && (w.ex.length || w.editId) && !confirm(w.editId ? 'לצאת בלי לשמור שינויים?' : 'לבטל את האימון? הסטים לא יישמרו')) return; live.clear(); clearInterval(tick); if (location.hash === '#/train') render(); else location.hash = '#/train'; },
+  cancelLive: async () => { const w = live.get(); if (w && (w.ex.length || w.editId) && !(await confirmSheet(w.editId ? 'לצאת בלי לשמור שינויים?' : 'לבטל את האימון? הסטים לא יישמרו', 'יציאה'))) return; await live.clear(); clearInterval(tick); if (location.hash === '#/train') render(); else location.hash = '#/train'; },
   lGroup: (b, v) => { const w = live.get(); w.groups = w.groups.includes(v) ? w.groups.filter((x) => x !== v) : [...w.groups, v]; live.set(w); b.classList.toggle('on'); },
   lQuickEx: (b, v) => { const w = live.get(); w.ex.push({ name: v, sets: [{ w: '', r: '', done: false }] }); live.set(w); render(); },
-  lDelEx: (b, v) => { const w = live.get(); if (w.ex[+v].sets.some((s) => s.done) && !confirm('להסיר את התרגיל והסטים שלו?')) return; w.ex.splice(+v, 1); live.set(w); render(); },
+  lDelEx: async (b, v) => { const w = live.get(); if (w.ex[+v].sets.some((s) => s.done) && !(await confirmSheet('להסיר את התרגיל והסטים שלו?', 'הסרה'))) return; w.ex.splice(+v, 1); live.set(w); render(); },
   lAddSet: (b, v) => { const w = live.get(), e = w.ex[+v], ls = e.sets.at(-1) || { w: '', r: '' }; e.sets.push({ w: ls.w, r: ls.r, done: false }); live.set(w); render(); },
   lDelSet: (b, v) => { const w = live.get(); w.ex[+v].sets.pop(); live.set(w); render(); },
   lDone: (b, v) => {
@@ -759,36 +724,29 @@ const A = {
   restAdj: (b, v) => { const w = live.get(); if (!w?.rest) return; w.rest.until += +v * 1000; w.rest.dur = Math.max(1, w.rest.dur + +v); live.set(w); renderRest(); },
   restSkip: () => { const w = live.get(); if (!w) return; delete w.rest; live.set(w); renderRest(); },
   finishLive: (b) => { b.disabled = true; finishLive().catch(() => { b.disabled = false; }); },
-  delMeasure: async (b, v) => { if (!confirm('למחוק את המדידה?')) return; await api('/api/fit/measures/' + v, { method: 'DELETE' }); toast('נמחק'); render(); },
+  delMeasure: async (b, v) => { if (!(await confirmSheet('למחוק את המדידה?', 'מחיקה'))) return; await api('/api/fit/measures/' + v, { method: 'DELETE' }); toast('נמחק'); render(); },
   photo: async (b, v) => { const r = await api(`/api/fit/measures/${v}/photo`); sheet('תמונת התקדמות', `<img class="photo" src="${esc(r.photo)}" alt="תמונת התקדמות">`); },
   ask: (b, v) => ask(v),
-  copyUrl: () => { navigator.clipboard?.writeText($('#ingUrl').textContent).then(() => toast('הועתק')); },
-  rotate: async () => { if (!confirm('ליצור כתובת חדשה? הקודמת תפסיק לעבוד (צריך לעדכן בקיצור הדרך)')) return; await api('/api/fit/apple/token/rotate', { method: 'POST' }); render(); },
-  whoopSync: async () => { toast('מסנכרן…'); const r = await api('/api/fit/whoop/sync', { method: 'POST' }); toast(`סונכרנו: ${r.cycles} ימים, ${r.workouts} אימונים, ${r.recovery} התאוששות, ${r.sleep} שינה`); render(); },
-  whoopOff: async () => { if (!confirm('לנתק את WHOOP? הנתונים שכבר התקבלו נשארים')) return; await api('/api/fit/whoop', { method: 'DELETE' }); render(); },
-  clearKeys: async () => { if (!confirm('למחוק את המפתחות מהאייפון?')) return; await api('/api/fit/settings', { method: 'PUT', body: { gemini_key: '', usda_key: '' } }); S.me = await api('/api/fit/me'); toast('נמחקו'); render(); },
   backup: () => {
-    sheet('גיבוי ושחזור', `<p class="mt">${LOCAL ? 'כל הנתונים נשמרים באייפון. כדאי לשמור קובץ גיבוי מדי פעם (בקבצים / iCloud) — אם האפליקציה תימחק, משחזרים ממנו.' : 'ייצוא כל הנתונים שלך מהשרת.'}</p>
+    sheet('גיבוי', `<p class="mt">${(S.me.storage || {}).cloud ? 'הנתונים כבר שמורים בענן. קובץ גיבוי הוא עותק נוסף שלך — למשל לפני שינוי גדול.' : 'הנתונים נשמרים במכשיר. כדאי לשמור קובץ גיבוי מדי פעם — אם הנתונים יימחקו, משחזרים ממנו.'}</p>
       <button class="btn pri wide" data-a="exportAll">${ic('db')}שמירת קובץ גיבוי</button>
-      ${LOCAL ? `<label class="btn sec wide">${ic('db')}שחזור מקובץ גיבוי<input type="file" id="impF" accept=".json,application/json" hidden></label><p class="mt">שחזור מחליף את כל הנתונים שבאייפון בנתונים שבקובץ.</p>`
-        : '<a class="btn sec wide" href="/api/fit/export/meals.csv">ייצוא ארוחות ל-CSV</a>'}`, (el, close) => {
+      <label class="btn sec wide">${ic('db')}שחזור מקובץ גיבוי<input type="file" id="impF" accept=".json,application/json" hidden></label><p class="mt">שחזור מחליף את כל הנתונים הנוכחיים בנתונים שבקובץ.</p>`, (el, close) => {
       const f = $('#impF', el);
-      if (f) f.onchange = async () => {
+      f.onchange = async () => {
         const file = f.files[0]; if (!file) return;
         let data; try { data = JSON.parse(await file.text()); } catch { toast('הקובץ לא תקין'); return; }
-        if (!confirm(`לשחזר מהגיבוי מ-${String(data.exported_at || '').slice(0, 10)}? הנתונים הנוכחיים באייפון יוחלפו`)) return;
-        try { const r = await api('/api/fit/import', { method: 'POST', body: data }); close(); S.me = await api('/api/fit/me'); celebrate('שוחזר', `${r.meals} ארוחות · ${r.workouts} אימונים`); render(); } catch { /* */ }
+        close();
+        if (!(await confirmSheet(`לשחזר מהגיבוי מ-${String(data.exported_at || '').slice(0, 10)}? הנתונים הנוכחיים יוחלפו`, 'שחזור'))) return;
+        try { const r = await api('/api/fit/import', { method: 'POST', body: data }); S.me = await api('/api/fit/me'); celebrate('שוחזר', `${r.meals} ארוחות · ${r.workouts} אימונים`); render(); } catch { /* */ }
       };
     });
   },
   exportAll: async () => {
-    if (!LOCAL) { location.href = '/api/fit/export.json'; return; }
-    const d = await api('/api/fit/export.json');
-    download(`myfit-backup-${todayISO()}.json`, JSON.stringify(d)); toast('קובץ הגיבוי נשמר');
+    const d = await api('/api/fit/export.json'), name = `myfit-backup-${todayISO()}.json`, text = JSON.stringify(d);
+    const dl = await window.claude?.use?.('downloads').catch(() => null);
+    if (dl) { try { await dl.save({ filename: name, data: text }); toast('קובץ הגיבוי נשמר'); return; } catch { /* נופלים להורדה רגילה */ } }
+    download(name, text); toast('קובץ הגיבוי נשמר');
   },
-  install: () => sheet('התקנה באייפון', `<ol class="steps"><li>פותחים את הכתובת ב-<b>Safari</b>.</li><li>לוחצים על כפתור השיתוף (ריבוע עם חץ למעלה).</li><li>בוחרים <b>"הוספה למסך הבית"</b> ← "הוסף".</li><li>פותחים את MY FIT מהאייקון — במסך מלא, כמו אפליקציה.</li></ol>
-    ${LOCAL ? '<p class="mt">חשוב: הנתונים נשמרים בתוך האפליקציה שבמסך הבית. פתיחה של הכתובת בספארי רגיל מראה נתונים נפרדים — לכן משתמשים רק באייקון.</p>' : ''}`),
-  logout: async () => { await api('/api/auth/logout', { method: 'POST' }); location.reload(); },
 };
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-a]'); if (!b) return;
@@ -796,8 +754,8 @@ document.addEventListener('click', (e) => {
 });
 
 // ---------------------------------------------------------------- ניתוב + מעברים
-const VIEWS = { home: viewHome, food: viewFood, train: viewTrain, body: viewBody, coach: viewCoach, more: viewMore, settings: viewSettings, history: viewHistory, connect: viewConnect, summary: viewSummary };
-const TAB = { more: 'home', settings: 'home', history: 'home', connect: 'home', summary: 'body' };
+const VIEWS = { home: viewHome, food: viewFood, train: viewTrain, body: viewBody, coach: viewCoach, more: viewMore, settings: viewSettings, history: viewHistory, summary: viewSummary };
+const TAB = { more: 'home', settings: 'home', history: 'home', summary: 'body' };
 let _seq = 0, _lastRoute = '';
 async function render() {
   const h = location.hash.replace(/^#\/?/, '') || 'home';
@@ -815,13 +773,13 @@ async function render() {
 window.addEventListener('hashchange', () => { const r = location.hash.split('?')[0]; if (r !== _lastRoute) window.scrollTo(0, 0); _lastRoute = r; render(); });
 async function boot() {
   try { S.me = await api('/api/fit/me'); } catch { return; }
+  try { LIVE = (await api('/api/fit/live', { silent: true })).live || null; } catch { LIVE = null; }
   if (!$('#gK')) document.body.insertAdjacentHTML('beforeend', DEFS);
   $('#tabs').hidden = false;
   _lastRoute = location.hash.split('?')[0];
   await render();
   setTimeout(() => $('#splash').classList.add('out'), 150);
-  queueFlush();
   if (live.get() && !location.hash.startsWith('#/train')) toast('יש אימון פעיל — לחצו על "אימונים" כדי להמשיך');
 }
-if ('serviceWorker' in navigator) navigator.serviceWorker.register(LOCAL ? './sw.js' : '/fit/sw.js', LOCAL ? {} : { scope: '/fit/' }).catch(() => {});
+if ('serviceWorker' in navigator && !window.claude) navigator.serviceWorker.register('./sw.js').catch(() => {});
 boot();

@@ -1,21 +1,28 @@
-// MY FIT — מנוע מקומי: כל הנתונים נשמרים במכשיר (IndexedDB), בלי שרת.
-// עונה באותה צורת JSON כמו ה-API של השרת (app/fit/*.py), כך שהממשק זהה בשני המצבים.
-// מקורות ערכים אמיתיים בלבד: מזונות ששמרת → USDA FoodData Central → Open Food Facts (ברקוד). אין ערכים מומצאים.
+// MY FIT — מנוע הנתונים של האפליקציה. רץ בדפדפן, בלי שרת.
+// שמירה: בתוך Claude — בענן הפרטי של המשתמש (cloud.js) + עותק במכשיר. מחוץ ל-Claude — במכשיר (IndexedDB).
+// ערכים תזונתיים: מזונות ששמרת → טבלת USDA מובנית (foods-db.js, עם מזהה fdc לכל שורה) → חיפוש USDA ברשת אם זמין → הזנה מהתווית. אין ערכים מומצאים.
+import { FOODDB } from './foods-db.js';
+import * as cloud from './cloud.js';
 
 // ================================================================ אחסון
 const DBN = 'myfit', ST = 'kv';
-let D = null, _idb = null;
-const blank = () => ({ v: 1, seq: 1, profile: null, foods: [], meals: [], items: [], workouts: [], measures: [], activity: [], chat: [], settings: {} });
+let D = null, _idb = null, CLOUD = false, cloudNote = null;
+const blank = () => ({ v: 2, seq: 1, profile: null, foods: [], meals: [], items: [], workouts: [], measures: [], activity: [], chat: [], settings: {}, weighins: [], templates: [] });
 function idb() {
   if (_idb) return _idb;
   _idb = new Promise((res, rej) => {
-    const r = indexedDB.open(DBN, 1);
-    r.onupgradeneeded = () => r.result.createObjectStore(ST);
-    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    try {
+      const r = indexedDB.open(DBN, 1);
+      r.onupgradeneeded = () => r.result.createObjectStore(ST);
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    } catch (e) { rej(e); }
   });
   return _idb;
 }
 async function readAll() {
+  return Promise.race([readAll0(), new Promise((r) => setTimeout(() => r(null), 2500))]); // אחסון מקומי תקוע לא תוקע את האפליקציה
+}
+async function readAll0() {
   try {
     const db = await idb();
     return await new Promise((res) => { const q = db.transaction(ST).objectStore(ST).get('db'); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); });
@@ -28,8 +35,9 @@ function save() {
     try {
       const db = await idb();
       await new Promise((res, rej) => { const tx = db.transaction(ST, 'readwrite'); tx.objectStore(ST).put(snap, 'db'); tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
-    } catch { localStorage.setItem('myfit.db', JSON.stringify(snap)); }
+    } catch { try { localStorage.setItem('myfit.db', JSON.stringify(snap)); } catch { /* אין אחסון מקומי בתצוגה הזו */ } }
   });
+  if (CLOUD) cloud.push(snap);
   return _saving;
 }
 const nid = () => D.seq++;
@@ -48,7 +56,7 @@ const DEFAULT_PROFILE = {
   name: '', age: 18, sex: 'male', height_cm: 171,
   goals: ['ירידה הדרגתית באחוזי השומן', 'שמירה על מסת השריר', 'בניית שריר ושיפור כוח', 'שיפור הכושר והפעילות היומית', 'שגרה שאפשר להתמיד בה'],
   targets: { kcal_min: 2450, kcal_max: 2500, protein: 180, carbs: 260, fat: 80 },
-  workouts_per_week: 4, measure_every_days: 42,
+  workouts_per_week: 4, measure_every_days: 42, train_days: [0, 1, 3, 4],
   source_priority: { workout: ['whoop', 'apple', 'manual'], steps: ['apple', 'whoop', 'manual'], active_kcal: ['apple', 'whoop', 'manual'], weight: ['manual', 'apple'] },
 };
 const INITIAL_MEASURE = { weight: 111.5, belly: 117, arm_r: 42, arm_l: 44, leg_r: 84, leg_l: 75 };
@@ -63,7 +71,11 @@ function profile() {
 }
 function saveProfile(data) {
   const cur = profile();
-  for (const k of ['name', 'age', 'sex', 'height_cm', 'goals', 'targets', 'workouts_per_week', 'measure_every_days', 'source_priority']) {
+  if (data.train_days != null) {
+    const td = [...new Set((data.train_days || []).map(Number).filter((x) => Number.isInteger(x) && x >= 0 && x <= 6))].sort();
+    data = { ...data, train_days: td, workouts_per_week: td.length };
+  }
+  for (const k of ['name', 'age', 'sex', 'height_cm', 'goals', 'targets', 'workouts_per_week', 'measure_every_days', 'source_priority', 'train_days']) {
     if (data[k] == null) continue;
     if (k === 'targets') {
       const t = {};
@@ -130,21 +142,13 @@ function dayEnergy({ prof, weight, intakeKcal, steps, activeKcal, workouts }) {
 const e1rm = (w, r) => (w && r ? r1(w * (1 + r / 30)) : null);
 
 // ================================================================ תזונה (זהה לשרת: app/fit/nutrition.py)
-const FOODS = [
-  [['אורז בסמטי', 'בסמטי'], 'rice white long-grain regular', true], [['אורז מלא'], 'rice brown long-grain', true], [['אורז'], 'rice white long-grain', true],
-  [['חזה עוף', 'חזה של עוף', 'עוף'], 'chicken breast meat only', true], [['פרגית', 'ירך עוף'], 'chicken thigh meat only', true],
-  [['חזה הודו', 'הודו'], 'turkey breast meat only', true], [['בשר טחון', 'בקר טחון'], 'beef ground 85% lean', true], [['סטייק', 'אנטריקוט'], 'beef rib eye steak', true],
-  [['סלמון'], 'salmon atlantic', true], [['טונה'], 'tuna light canned in water drained', false], [['ביצים', 'ביצה'], 'egg whole', true],
-  [['חלבון ביצה'], 'egg white raw', false], [['פסטה', 'ספגטי'], 'pasta', true], [['קוסקוס'], 'couscous', true], [['קינואה'], 'quinoa', true],
-  [['שיבולת שועל', 'קוואקר'], 'oats regular and quick', true], [['תפוח אדמה', 'תפוחי אדמה'], 'potato flesh and skin', true], [['בטטה'], 'sweet potato', true],
-  [['עדשים'], 'lentils', true], [['שעועית'], 'beans kidney', true], [['לחם מלא'], 'bread whole-wheat', false], [['לחם'], 'bread white', false],
-  [['פיתה'], 'pita white', false], [["קוטג'", 'קוטג'], 'cottage cheese lowfat 2%', false], [['יוגורט יווני'], 'yogurt greek plain nonfat', false],
-  [['יוגורט'], 'yogurt plain whole milk', false], [['חלב'], 'milk 3.25% whole', false], [['גבינה צהובה'], 'cheese gouda', false], [['גבינה לבנה'], 'cheese cream', false],
-  [['טחינה'], 'tahini sesame butter', false], [['חומוס'], 'hummus commercial', false], [['שמן זית'], 'oil olive', false], [['חמאת בוטנים'], 'peanut butter smooth', false],
-  [['שקדים'], 'almonds raw', false], [['אגוזי מלך'], 'walnuts english', false], [['אבוקדו'], 'avocado raw', false], [['בננה'], 'banana raw', false],
-  [['תפוח'], 'apple raw with skin', false], [['תמרים'], 'dates medjool', false], [['עגבנייה', 'עגבניה'], 'tomato red raw', false],
-  [['מלפפון'], 'cucumber with peel raw', false], [['ברוקולי'], 'broccoli', true],
-];
+// קבוצות מזון מהטבלה המובנית: שם בעברית → שורות (לפי מצב הכנה)
+const GROUPS = (() => {
+  const g = new Map();
+  for (const r of FOODDB) { const k = r.he[0]; if (!g.has(k)) g.set(k, { key: k, names: new Set(), rows: [] }); const x = g.get(k); r.he.forEach((n) => x.names.add(n)); x.rows.push(r); }
+  return [...g.values()].map((x) => ({ ...x, names: [...x.names], needs: x.rows.length > 1 && x.rows.every((r) => r.state) }));
+})();
+const dbOpt = (r) => ({ name: r.he[0] + (r.state ? ' · ' + STATE_HE[r.state] : ''), name_en: r.en, per100: r.p, source: 'USDA FoodData Central', source_ref: `fdc:${r.fdc}`, state: r.state, builtin: true });
 const STATES = {
   cooked: ['מבושל', 'מבושלת', 'מבושלים', 'מבושלות', 'מבושלה', 'שלוק', 'שלוקה'],
   roasted: ['צלוי', 'צלויה', 'צלויים', 'על האש', 'בגריל', 'גריל', 'אפוי', 'אפויה', 'בתנור'],
@@ -154,6 +158,8 @@ const STATES = {
 const STATE_EN = { cooked: 'cooked boiled', roasted: 'roasted', fried: 'fried', raw: 'raw dry' };
 const STATE_HE = { cooked: 'מבושל', roasted: 'צלוי / אפוי', fried: 'מטוגן', raw: 'יבש / לא מבושל' };
 const UNITS = { 'גרם': 1, 'גר': 1, "ג'": 1, 'ג': 1, g: 1, gr: 1, 'קילו': 1000, 'ק"ג': 1000, 'קג': 1000, 'מ"ל': 1, 'מל': 1 };
+// יחידות בלי משקל: גודל ממוצע לפי USDA (ביצה גדולה 50ג', פרוסת לחם ~30ג'...). מוצג למשתמש ואפשר לתקן.
+const PIECES = [['ביצ', 50], ['פרוס', 30], ['פיתה', 60], ['בננה', 118], ['תפוח', 182], ['תמר', 24], ['לחמניה', 60]];
 const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 function stateOf(text) {
   const order = Object.entries(STATES).sort((a, b) => Math.max(...b[1].map((w) => w.length)) - Math.max(...a[1].map((w) => w.length)));
@@ -162,8 +168,22 @@ function stateOf(text) {
 }
 function foodOf(text) {
   let best = null;
-  for (const [names, query, needs] of FOODS) for (const n of names) if (text.includes(n) && (!best || n.length > best[0].length)) best = [n, query, needs];
+  for (const g of GROUPS) for (const n of g.names) if (text.includes(n) && (!best || n.length > best[0].length)) best = [n, g.key, g.needs];
   return best || [null, null, false];
+}
+const groupOf = (key) => GROUPS.find((g) => g.key === key) || null;
+function builtinFor(key, state) {
+  const g = groupOf(key); if (!g) return [];
+  let rows = g.rows;
+  if (state) { const m = rows.filter((r) => r.state === state); rows = m.length ? m : rows.filter((r) => !r.state); if (!rows.length) rows = g.rows; }
+  else if (g.needs) rows = g.rows; else rows = g.rows.filter((r) => !r.state).concat(g.rows.filter((r) => r.state));
+  return rows.map(dbOpt);
+}
+function builtinSearch(q) {
+  const t = q.trim().toLowerCase(); if (!t) return [];
+  const st = stateOf(q), [he, key] = foodOf(q);
+  if (key) return builtinFor(key, st);
+  return FOODDB.filter((r) => r.he.some((n) => n.includes(t) || t.includes(n)) || r.en.toLowerCase().includes(t)).slice(0, 8).map(dbOpt);
 }
 function parse(text) {
   const t = text.trim().replace(/^(אכלתי|שתיתי|היום|בבוקר|בצהריים|בערב)\s+/, '');
@@ -174,13 +194,21 @@ function parse(text) {
     let grams = null, rest = p; const ask = [];
     if (m) {
       const qty = parseFloat(m[1].replace(',', '.')); rest = m[3].trim();
-      if (m[2]) grams = qty * UNITS[m[2]]; else ask.push(`כמה גרם זה ${qty} ${rest}? (אפשר לשקול או לבדוק על האריזה)`);
+      const piece = PIECES.find(([w]) => rest.includes(w));
+      if (m[2]) grams = qty * UNITS[m[2]];
+      else if (piece) grams = qty * piece[1];
+      else ask.push(`כמה גרם זה ${qty} ${rest}? (אפשר לשקול או לבדוק על האריזה)`);
     } else ask.push('מה הכמות בגרמים?');
     rest = rest.replace(/^(של|גרם)\s+/, '');
-    const [he, query, needs] = foodOf(rest);
+    const [he, key, needs] = foodOf(rest);
     const state = stateOf(rest);
-    if (needs && !state) ask.push(`ה${he || 'מזון'} מבושל, צלוי, מטוגן או יבש? הערכים שונים מאוד`);
-    return { text: p, name: rest || p, match: he, query, grams, state, state_he: STATE_HE[state] || null, ask };
+    if (needs && !state) {
+      const short = { cooked: 'מבושל', roasted: 'צלוי', fried: 'מטוגן', raw: 'לא מבושל (יבש/נא)' };
+      const sts = groupOf(key).rows.map((r) => short[r.state]).filter(Boolean);
+      ask.push(`${he || 'המזון'} — ${sts.slice(0, -1).join(', ')}${sts.length > 1 ? ' או ' : ''}${sts.at(-1)}? הערכים שונים מאוד`);
+    }
+    const g = key ? groupOf(key) : null;
+    return { text: p, name: rest || p, match: he, query: g ? g.rows[0].en : null, key, grams, state, state_he: STATE_HE[state] || null, ask };
   });
 }
 function per100Usda(food) {
@@ -199,8 +227,9 @@ async function usdaSearch(query, state) {
   const key = (D.settings.usda_key || '').trim() || 'DEMO_KEY'; // DEMO_KEY = מפתח ציבורי רשמי של api.data.gov (30 חיפושים בשעה)
   let r;
   try {
-    r = await fetch(`https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${encodeURIComponent(key)}&query=${encodeURIComponent(q)}&pageSize=8&dataType=${encodeURIComponent('Foundation,SR Legacy')}`);
-  } catch { return { ok: false, error: 'אין חיבור לאינטרנט, או שמאגר הערכים (USDA) לא זמין — אפשר להזין מהתווית', options: [] }; }
+    const ac = new AbortController(); setTimeout(() => ac.abort(), 6000);
+    r = await fetch(`https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${encodeURIComponent(key)}&query=${encodeURIComponent(q)}&pageSize=8&dataType=${encodeURIComponent('Foundation,SR Legacy')}`, { signal: ac.signal });
+  } catch { return { ok: false, error: 'המזון לא נמצא בטבלה המובנית, וחיפוש USDA ברשת לא זמין כאן — אפשר להזין מהתווית', options: [] }; }
   if (r.status === 429) return { ok: false, error: 'הגעת למגבלת החיפושים של USDA לשעה. מפתח חינמי אישי (בהגדרות) מסיר את המגבלה', options: [] };
   if (r.status === 403) return { ok: false, error: 'מפתח ה-USDA שבהגדרות לא תקין — אפשר למחוק אותו ולחזור למפתח הציבורי', options: [] };
   if (!r.ok) return { ok: false, error: 'מאגר הערכים (USDA) לא זמין כרגע — אפשר להזין מהתווית', options: [] };
@@ -228,8 +257,12 @@ function savedMatches(name, state) {
 async function lookup(item) {
   const saved = savedMatches(item.match || item.name, item.state);
   const res = { options: [...saved], error: null };
-  if (item.query) { const u = await usdaSearch(item.query, item.state); res.options.push(...u.options); if (!u.ok) res.error = u.error; }
-  else if (!saved.length) res.error = 'המזון לא מוכר למילון — אפשר לחפש באנגלית או להזין ערכים מהתווית';
+  if (item.key) res.options.push(...builtinFor(item.key, item.state).filter((o) => !saved.some((s) => s.source_ref === o.source_ref)));
+  else if (!saved.length) {
+    const u = await usdaSearch(item.name, item.state);
+    res.options.push(...u.options);
+    if (!u.ok || !u.options.length) res.error = u.ok ? 'המזון לא נמצא — אפשר להזין ערכים מהתווית' : u.error;
+  }
   return res;
 }
 async function barcode(code) {
@@ -372,13 +405,77 @@ function addMeasure(day, data) {
 }
 const measures = (withPhotos = false) => D.measures.slice().sort((a, b) => a.day.localeCompare(b.day) || a.id - b.id)
   .map((m) => ({ id: m.id, day: m.day, ...m.data, ...(m.data.photo && !withPhotos ? { photo: true } : {}) }));
+// כל השקילות: שקילות מהירות + משקל מתוך מדידה מלאה. ממוצע יומי אם נשקלת יותר מפעם אחת ביום.
+function weightEntries() {
+  const e = D.weighins.map((w) => ({ id: w.id, day: w.day, time: w.time || null, kg: +w.kg, kind: 'weighin', note: w.note || null }));
+  for (const m of D.measures) if (m.data.weight) e.push({ id: m.id, day: m.day, time: null, kg: +m.data.weight, kind: 'measure', note: m.data.note || null });
+  return e.sort((a, b) => a.day.localeCompare(b.day) || (a.time || '').localeCompare(b.time || ''));
+}
+function dailyWeights() {
+  const by = {}, all = weightEntries(), quick = new Set(all.filter((e) => e.kind === 'weighin').map((e) => e.day));
+  for (const e of all) if (e.kind === 'weighin' || !quick.has(e.day)) (by[e.day] ||= []).push(e.kg); // ביום עם שקילה — השקילה קובעת
+  return Object.keys(by).sort().map((d) => ({ d, v: r1(by[d].reduce((a, b) => a + b, 0) / by[d].length) }));
+}
 function latestWeight(day = today()) {
-  const m = measures().filter((x) => x.weight && x.day <= day);
-  const a = D.activity.filter((x) => x.kind === 'weight' && x.day <= day).sort((p, q) => q.day.localeCompare(p.day))[0];
-  const c = [...(m.length ? [[m.at(-1).day, +m.at(-1).weight, 'מדידה']] : []), ...(a ? [[a.day, a.value, 'Apple Health']] : [])];
-  if (!c.length) return [null, null];
-  const best = c.reduce((x, y) => (y[0] > x[0] ? y : x));
-  return [best[1], `${best[2]} · ${best[0]}`];
+  const e = weightEntries().filter((x) => x.day <= day);
+  if (!e.length) return [null, null];
+  const l = e.filter((x) => x.day === e.at(-1).day).sort((a, b) => (a.kind === 'weighin') - (b.kind === 'weighin') || (a.time || '').localeCompare(b.time || '')).at(-1);
+  return [l.kg, `${l.kind === 'measure' ? 'מדידה' : 'שקילה'} · ${l.day}`];
+}
+function addWeighin(b) {
+  const kg = +b.kg;
+  if (!isFinite(kg) || kg < 30 || kg > 300) throw new HttpError(422, 'משקל לא הגיוני (30–300 ק"ג)');
+  const w = { id: nid(), day: b.day || today(), time: b.time || hhmm(), kg: r1(kg), note: (b.note || '').slice(0, 120) || null, created_at: now() };
+  D.weighins.push(w);
+  return w;
+}
+const mean = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
+function avgBetween(pts, from, to) { return mean(pts.filter((p) => p.d >= from && p.d <= to).map((p) => p.v)); }
+// ניתוח משקל: ממוצעים שבועיים, שינוי, מגמה (רגרסיה על 28 יום) — ולא מסקנה מיום בודד
+function weightAnalysis() {
+  const pts = dailyWeights(), t = today();
+  if (!pts.length) return { has: false, entries: [], tip: WEIGH_TIP };
+  const first = pts[0], last = pts.at(-1);
+  const avg7 = avgBetween(pts, addDays(t, -6), t), prev7 = avgBetween(pts, addDays(t, -13), addDays(t, -7));
+  const month = avgBetween(pts, addDays(t, -37), addDays(t, -24));
+  const win = pts.filter((p) => p.d >= addDays(t, -27));
+  let slope = null;
+  if (win.length >= 4) {
+    const x0 = new Date(win[0].d + 'T12:00:00');
+    const xs = win.map((p) => (new Date(p.d + 'T12:00:00') - x0) / 864e5), ys = win.map((p) => p.v);
+    const span = xs.at(-1) - xs[0];
+    if (span >= 10) { const mx = mean(xs), my = mean(ys); const num = xs.reduce((s, x, i) => s + (x - mx) * (ys[i] - my), 0), den = xs.reduce((s, x) => s + (x - mx) ** 2, 0); slope = den ? num / den * 7 : null; }
+  }
+  const trend = slope == null ? null : slope <= -0.15 ? 'down' : slope >= 0.15 ? 'up' : 'flat';
+  const prevDay = pts.length >= 2 ? pts.at(-2) : null;
+  let note = null;
+  if (prevDay && last.v > prevDay.v && (trend === 'down' || (avg7 != null && prev7 != null && avg7 < prev7)))
+    note = `עלית ${r1(last.v - prevDay.v)} ק"ג מהשקילה הקודמת, אבל המגמה עדיין יורדת. שינוי של יום-יומיים הוא בדרך כלל נוזלים, מלח או אוכל במערכת — לא שומן.`;
+  const pct = slope != null ? slope / last.v * 100 : null;
+  let pace = null;
+  if (trend === 'down') pace = pct <= -1.2 ? 'קצב מהיר מהמומלץ בדרך כלל (מעל ~1% ממשקל הגוף בשבוע). אם אתה מרגיש עייפות או ירידה בכוח — כדאי לשקול לאכול קצת יותר.' : 'קצב ירידה הדרגתי — בדיוק מה שמאפשר לשמור על השריר.';
+  else if (trend === 'flat') pace = 'המשקל יציב בשבועות האחרונים. זה יכול לקרות גם כשמתחזקים; אם זה נמשך יותר מ-3 שבועות, שווה לבדוק את ממוצע הקלוריות.';
+  else if (trend === 'up') pace = 'המגמה בשבועות האחרונים עולה. כדאי להסתכל על ממוצע הקלוריות השבועי מול היעד.';
+  const days = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 864e5);
+  const lastIn = weightEntries().at(-1);
+  return { has: true, start: { day: first.d, kg: first.v }, latest: { day: last.d, kg: last.v }, total: r1(last.v - first.v), since_days: days(first.d, last.d),
+    avg7: avg7 != null ? r1(avg7) : null, prev7: prev7 != null ? r1(prev7) : null, week_change: avg7 != null && prev7 != null ? r1(avg7 - prev7) : null,
+    month_change: avg7 != null && month != null ? r1(avg7 - month) : null, rate_week: slope != null ? r1(slope) : null, trend, note, pace,
+    count_7d: weightEntries().filter((e) => e.day >= addDays(t, -6)).length, last_entry_days: lastIn ? days(lastIn.day, t) : null,
+    entries: weightEntries().slice().reverse().slice(0, 60), tip: WEIGH_TIP };
+}
+const WEIGH_TIP = 'מתי להישקל: בבוקר, אחרי שירותים ולפני אוכל ושתייה, באותו משקל ובבגדים דומים. 3–4 פעמים בשבוע מספיק — מסתכלים על הממוצע השבועי, לא על מספר בודד. אם השקילה מלחיצה, אפשר לרדת לפעם-פעמיים בשבוע.';
+
+// ================================================================ תוכניות אימון (תבניות)
+function saveTemplate(b, id = null) {
+  const name = String(b.name || '').trim().slice(0, 60);
+  const ex = (b.exercises || []).map((e) => ({ name: String(e.name || '').trim().slice(0, 60), sets: Math.max(1, Math.min(10, Math.round(+e.sets || 3))), reps: String(e.reps || '8-12').slice(0, 12) })).filter((e) => e.name);
+  if (!name) throw new HttpError(422, 'לתוכנית צריך שם');
+  if (!ex.length) throw new HttpError(422, 'צריך לפחות תרגיל אחד בתוכנית');
+  if (id) { const t = D.templates.find((x) => x.id === id); if (!t) throw new HttpError(404, 'התוכנית לא נמצאה'); Object.assign(t, { name, exercises: ex, groups: b.groups || [] }); return clone(t); }
+  const t = { id: nid(), name, exercises: ex, groups: b.groups || [], created_at: now() };
+  D.templates.push(t);
+  return clone(t);
 }
 
 // פעילות: ידני במכשיר (בלי שרת אין WHOOP / Apple אוטומטיים). מקור ידני הוא תמיד האחרון בעדיפות.
@@ -421,6 +518,23 @@ function sentence(got, t, trained) {
   if (trained) parts.push('ביצעת אימון');
   return parts.join(' · ') + '.';
 }
+const WD = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
+const weekday = (day) => new Date(day + 'T12:00:00').getDay();
+const REST_DAY = 'ביום מנוחה השרירים מתאוששים ונבנים — זה חלק מהאימון, לא הפסקה ממנו. הגוף עדיין שורף אנרגיה (חילוף חומרים, תנועה, עיכול), ולכן היעד נשאר כמו ביום אימון: אוכלים רגיל, מגיעים לחלבון, ואין צורך "לחסוך" קלוריות.';
+function nextAction(d, p) {
+  const t = d.targets, got = d.intake, isToday = d.day === today(), hour = new Date().getHours();
+  const out = [];
+  if (!isToday) return out;
+  if (!got.kcal) out.push({ k: 'meal', t: hour < 11 ? 'לרשום ארוחת בוקר' : 'לרשום את הארוחה הראשונה של היום', s: 'כותבים מה אכלת ובכמה גרם — המערכת מחשבת' });
+  if (d.planned && !d.trained) out.push({ k: 'train', t: 'יום אימון — להתחיל את האימון', s: (D.templates[0] ? 'אפשר להתחיל מתוכנית שמורה' : 'מצב אימון חי עם טיימר מנוחה') });
+  const pl = Math.round(t.protein - got.protein);
+  if (got.kcal && pl > 30) out.push({ k: 'protein', t: `להשלים ${pl} ג' חלבון`, s: 'מקור חלבון בארוחה הבאה יעזור להגיע ליעד' });
+  const wa = d.weight_info;
+  if (wa && (wa.last_entry_days == null || wa.last_entry_days >= 3) && hour < 12) out.push({ k: 'weigh', t: 'שקילת בוקר', s: 'לפני אוכל — נכנס לממוצע השבועי' });
+  if (d.measure_due) out.push({ k: 'measure', t: 'הגיע הזמן למדידת היקפים', s: 'פעם ב-6 שבועות בערך' });
+  if (got.kcal >= t.kcal_min && pl <= 0) out.push({ k: 'done', t: 'היעדים של היום הושגו', s: 'יום טוב — עכשיו רק להמשיך כרגיל' });
+  return out.slice(0, 3);
+}
 function daySummary(day = today()) {
   const p = profile(), t = p.targets, got = intake(day);
   const [w, wSrc] = latestWeight(day);
@@ -429,8 +543,20 @@ function daySummary(day = today()) {
   const trained = act.workouts.some((x) => !x.duplicate_of);
   return { day, profile: { name: p.name, goals: p.goals }, targets: t, intake: got,
     remaining: { kcal_min: Math.round(t.kcal_min - got.kcal), kcal_max: Math.round(t.kcal_max - got.kcal), protein: r1(t.protein - got.protein), carbs: r1(t.carbs - got.carbs), fat: r1(t.fat - got.fat) },
-    target_kcal: Math.round((t.kcal_min + t.kcal_max) / 2), weight: w, weight_source: wSrc, energy, activity: act, trained, meals: mealsOf(day), summary: sentence(got, t, trained) };
+    target_kcal: Math.round((t.kcal_min + t.kcal_max) / 2), weight: w, weight_source: wSrc, energy, activity: act, trained, meals: mealsOf(day), summary: sentence(got, t, trained),
+    ...dayMeta(day, p, trained) };
 }
+function dayMeta(day, p, trained) {
+  const planned = (p.train_days || []).includes(weekday(day));
+  const ms = measures(), lastM = ms.filter((m) => ['belly', 'waist', 'chest', 'arm_r', 'arm_l', 'leg_r', 'leg_l'].some((k) => m[k] != null)).at(-1);
+  const due = lastM ? addDays(lastM.day, p.measure_every_days || 42) : today();
+  const wa = weightAnalysis();
+  return { weekday: WD[weekday(day)], planned, day_type: planned || trained ? 'training' : 'rest', rest_note: REST_DAY, measure_due: day === today() && due <= today(), measure_next: due,
+    weight_info: wa.has ? { avg7: wa.avg7, week_change: wa.week_change, total: wa.total, trend: wa.trend, last_entry_days: wa.last_entry_days, start: wa.start, latest: wa.latest } : null,
+    next: [] };
+}
+const _daySummary = daySummary;
+function daySummaryFull(day = today()) { const d = _daySummary(day); d.next = nextAction(d, profile()); return d; }
 function weekSummary(end = today()) {
   const days = Array.from({ length: 7 }, (_, i) => addDays(end, i - 6));
   const per = days.map((d) => ({ day: d, ...intake(d) })), logged = per.filter((x) => x.kcal);
@@ -441,8 +567,18 @@ function weekSummary(end = today()) {
   const avg = Object.fromEntries(MACROS.map((k) => [k, logged.length ? r1(logged.reduce((s, x) => s + x[k], 0) / logged.length) : null]));
   const p = profile(), t = p.targets, points = [];
   if (logged.length && avg.protein != null && avg.protein < t.protein * 0.85) points.push(`ממוצע החלבון ${Math.round(avg.protein)} ג' — כדאי להוסיף מקור חלבון לארוחה אחת ביום`);
-  if (nW > 0 && nW < (p.workouts_per_week || 4)) points.push(`${nW} אימונים השבוע — טוב; אם מתאים, עוד אימון אחד יקרב ליעד השבועי`);
-  return { from: days[0], to: days[6], days: per, logged_days: logged.length, avg, workouts: nW,
+  if (nW < (p.workouts_per_week || 4)) points.push(nW ? `${nW} אימונים השבוע — אם מתאים, עוד אימון אחד יקרב ליעד השבועי` : 'השבוע עוד לא תועדו אימונים');
+  const planned = days.filter((d) => (p.train_days || []).includes(weekday(d))).length;
+  const inRange = logged.filter((x) => x.kcal >= t.kcal_min * 0.95 && x.kcal <= t.kcal_max * 1.05).length;
+  const protOk = logged.filter((x) => x.protein >= t.protein * 0.9).length;
+  const pts = dailyWeights(), wAvg = avgBetween(pts, days[0], days[6]), wPrev = avgBetween(pts, addDays(days[0], -7), addDays(days[0], -1));
+  const stuck = exerciseProgress().filter((x) => x.trend === 'תקוע').map((x) => x.exercise);
+  if (logged.length && logged.length < 5) points.push(`תועדו ${logged.length} ימים מתוך 7 — תיעוד של רוב הימים נותן תמונה מדויקת יותר`);
+  if (logged.length >= 3 && avg.kcal > t.kcal_max * 1.05) points.push(`ממוצע הקלוריות ${Math.round(avg.kcal)} — מעל היעד; שווה לבדוק איזו ארוחה חוזרת ומעמיסה`);
+  if (logged.length >= 3 && avg.kcal < t.kcal_min * 0.85) points.push(`ממוצע הקלוריות ${Math.round(avg.kcal)} — נמוך מהיעד; אכילה נמוכה מדי מקשה לשמור על כוח ושריר`);
+  if (stuck.length) points.push(`תקוע ב-${stuck.slice(0, 2).join(', ')} — אפשר לנסות להוסיף חזרה אחת לפני שמעלים משקל`);
+  return { from: days[0], to: days[6], days: per, logged_days: logged.length, avg, workouts: nW, planned_workouts: planned, kcal_in_range_days: inRange, protein_ok_days: protOk,
+    weight_avg: wAvg != null ? r1(wAvg) : null, weight_prev_avg: wPrev != null ? r1(wPrev) : null, weight_change: wAvg != null && wPrev != null ? r1(wAvg - wPrev) : null, stuck: stuck.slice(0, 5), targets: t,
     avg_steps: steps.length ? Math.round(steps.reduce((s, x) => s + x.value, 0) / steps.length) : null,
     weight_trend: ms.slice(-6).map((m) => ({ day: m.day, weight: m.weight })), improving: prog.slice(0, 5).map((x) => x.exercise), points };
 }
@@ -459,12 +595,8 @@ function periodSummary() {
 function series(kind, days) {
   const from = addDays(today(), -(Math.max(1, Math.min(400, days || 30)) - 1));
   const out = [];
-  if (kind === 'weight') {
-    const pts = {};
-    for (const m of measures()) if (m.weight && m.day >= from) pts[m.day] = { v: +m.weight, src: 'מדידה' };
-    for (const a of D.activity) if (a.kind === 'weight' && a.day >= from && !pts[a.day]) pts[a.day] = { v: a.value, src: a.source };
-    return Object.keys(pts).sort().map((d) => ({ d, v: pts[d].v }));
-  }
+  if (kind === 'weight') return dailyWeights().filter((p) => p.d >= from);
+  if (['belly', 'waist', 'chest', 'arm_r', 'arm_l', 'leg_r', 'leg_l'].includes(kind)) return measures().filter((m) => m[kind] != null && m.day >= from).map((m) => ({ d: m.day, v: +m[kind] }));
   if (['kcal', 'protein', 'carbs', 'fat'].includes(kind)) {
     const ds = [...new Set(D.meals.filter((m) => m.day >= from).map((m) => m.day))].sort();
     return ds.map((d) => ({ d, v: intake(d)[kind] })).filter((x) => x.v > 0);
@@ -484,11 +616,11 @@ function series(kind, days) {
 }
 function historyOf(day) {
   return { day, meals: mealsOf(day), workouts: workoutsOf(day), activity: D.activity.filter((a) => a.day === day).map((a) => ({ ...clone(a), meta_json: JSON.stringify(a.meta || {}) })),
-    measures: measures().filter((m) => m.day === day), intake: intake(day) };
+    measures: measures().filter((m) => m.day === day), weighins: D.weighins.filter((w) => w.day === day).sort((a, b) => (a.time || '').localeCompare(b.time || '')), intake: intake(day) };
 }
 function exportAll() {
   return { app: 'MY FIT', format: 1, exported_at: new Date().toISOString().slice(0, 19), profile: profile(), meals: D.meals.map((m) => meal(m.id)),
-    workouts: workoutsOf(null, 100000), measures: measures(true), activity: clone(D.activity), foods: clone(D.foods), coach: clone(D.chat) };
+    workouts: workoutsOf(null, 100000), measures: measures(true), activity: clone(D.activity), foods: clone(D.foods), coach: clone(D.chat), weighins: clone(D.weighins), templates: clone(D.templates) };
 }
 // שחזור מגיבוי: מחליף את כל הנתונים במכשיר (אחרי אישור בממשק)
 function importAll(b) {
@@ -505,6 +637,8 @@ function importAll(b) {
   for (const m of b.measures || []) { const { id, day, ...data } = m; D.measures.push({ id: nid(), day, data, created_at: now() }); }
   for (const a of b.activity || []) D.activity.push({ ...a, id: nid(), meta: a.meta || (a.meta_json ? JSON.parse(a.meta_json) : {}) });
   for (const c of b.coach || []) D.chat.push({ ...c, id: nid() });
+  for (const w of b.weighins || []) D.weighins.push({ ...w, id: nid() });
+  for (const t of b.templates || []) D.templates.push({ ...t, id: nid() });
   profile();
   return { ok: true, meals: D.meals.length, workouts: D.workouts.length, measures: D.measures.length };
 }
@@ -518,19 +652,28 @@ const SYSTEM = 'אתה AI Coach אישי באפליקציית MY FIT. דבר ע�
 const fmt = (x) => (x == null ? '—' : Math.round(x).toLocaleString('en'));
 const srcHe = (s) => ({ whoop: 'WHOOP', apple: 'Apple Health', manual: 'הזנה ידנית' }[s] || s);
 function trainAdvice(d) {
-  const act = d.activity, rec = act.recovery, sl = act.sleep;
-  const recent = D.workouts.filter((w) => w.day >= addDays(d.day, -2) && w.day < d.day);
-  const used = [];
-  let advice;
-  if (rec) {
-    used.push(`התאוששות (${srcHe(rec.source)})`);
-    advice = rec.value >= 67 ? `ההתאוששות ${Math.round(rec.value)}% — יום טוב לאימון מלא.` : rec.value >= 34 ? `ההתאוששות ${Math.round(rec.value)}% — אפשר להתאמן, עדיף בעצימות בינונית ובלי לרדוף אחרי שיאים.` : `ההתאוששות ${Math.round(rec.value)}% — נמוכה. כדאי לשקול אימון קל (הליכה, מוביליטי) או מנוחה.`;
-  } else advice = 'אין לי נתון התאוששות להיום (אפשר להזין אותו במסך "גוף").';
-  if (sl) { used.push(`שינה (${srcHe(sl.source)})`); if (sl.value < 6) advice += ` ישנת ${r1(sl.value)} שעות — שינה קצרה; אם מתאמנים, כדאי להוריד קצת עומס.`; }
-  if (recent.length) { used.push('אימונים אחרונים'); advice += ` התאמנת ${recent.length === 1 ? 'פעם אחת' : recent.length + ' פעמים'} ביומיים האחרונים${recent.flatMap((w) => w.groups).length ? ' (' + [...new Set(recent.flatMap((w) => w.groups))].join(', ') + ')' : ''} — כדאי לבחור קבוצות שרירים אחרות.`; }
+  const p = profile(), recent = D.workouts.filter((w) => w.day >= addDays(d.day, -2) && w.day < d.day);
   const wk = D.workouts.filter((w) => w.day >= addDays(d.day, -6)).length;
-  advice += ` השבוע: ${wk} מתוך ${profile().workouts_per_week} אימונים.`;
-  return { answer: advice + ' (הכוונה כללית, לא אבחון רפואי.)', used: [...used, 'יעד אימונים שבועי'] };
+  const days = (p.train_days || []).map((i) => WD[i]).join(', ');
+  let a = d.trained ? 'כבר התאמנת היום 💪 — עכשיו התאוששות: חלבון, מים ושינה טובה.'
+    : d.planned ? `היום (${d.weekday}) הוא יום אימון לפי התוכנית שלך.` : `היום (${d.weekday}) יום מנוחה לפי התוכנית שלך. ${REST_DAY}`;
+  if (!d.trained && recent.length) a += ` התאמנת ${recent.length === 1 ? 'פעם אחת' : recent.length + ' פעמים'} ביומיים האחרונים${recent.flatMap((w) => w.groups).length ? ' (' + [...new Set(recent.flatMap((w) => w.groups))].join(', ') + ')' : ''} — אם מתאמנים, עדיף קבוצות שרירים אחרות.`;
+  a += ` השבוע: ${wk} מתוך ${p.workouts_per_week} אימונים${days ? ` (ימי האימון שלך: ${days})` : ''}.`;
+  return { answer: a, used: ['ימי האימון שהגדרת', 'אימונים אחרונים'] };
+}
+function weightAnswer(why) {
+  const w = weightAnalysis();
+  if (!w.has) return { answer: 'עוד אין שקילות. כדאי להישקל בבוקר 3–4 פעמים בשבוע — אחרי שבועיים אוכל להגיד לך מה המגמה האמיתית.', used: [] };
+  const parts = [`השקילה האחרונה: ${w.latest.kg} ק"ג (${w.latest.day}). מההתחלה: ${w.total > 0 ? '+' : ''}${w.total} ק"ג ב-${w.since_days} ימים.`];
+  if (w.avg7 != null) parts.push(`ממוצע 7 הימים האחרונים: ${w.avg7} ק"ג${w.week_change != null ? ` (${w.week_change > 0 ? '+' : ''}${w.week_change} מול השבוע הקודם)` : ''}.`);
+  if (w.trend) parts.push({ down: `המגמה יורדת — כ-${Math.abs(w.rate_week)} ק"ג בשבוע.`, flat: 'המגמה בשבועות האחרונים יציבה.', up: `המגמה עולה — כ-${w.rate_week} ק"ג בשבוע.` }[w.trend] + (w.pace ? ' ' + w.pace : ''));
+  else parts.push('עוד אין מספיק שקילות (לפחות 4 על פני שבועיים) כדי לקבוע מגמה — אז אל תסיק מסקנה ממספר בודד.');
+  if (w.note) parts.push(w.note);
+  if (why && w.trend === 'flat') {
+    const wk = weekSummary(), t = profile().targets;
+    parts.push(wk.avg.kcal != null ? `ממוצע הקלוריות השבוע ${Math.round(wk.avg.kcal)} מול יעד ${t.kcal_min}–${t.kcal_max} (${wk.logged_days} ימים מתועדים). ${wk.logged_days < 5 ? 'כשחלק מהימים לא מתועדים קשה לדעת בדיוק — זה המקום הראשון לבדוק.' : 'אם זה נמשך עוד שבועיים, אפשר לשקול להוריד ~150 קק"ל מהיעד — רק אם תחליט.'}` : 'אין מספיק ימים מתועדים כדי לבדוק את התזונה מול המשקל.');
+  }
+  return { answer: parts.join(' '), used: ['שקילות', 'ממוצעים שבועיים'] };
 }
 function rulesAnswer(q) {
   const d = daySummary(), got = d.intake, rem = d.remaining, t = d.targets, e = d.energy, act = d.activity;
@@ -538,14 +681,20 @@ function rulesAnswer(q) {
   if (has('איך אני היום', 'מה המצב', 'סיכום היום', 'איך היום')) {
     const parts = [got.kcal ? `אכלת ${fmt(got.kcal)} מתוך ${t.kcal_min}–${t.kcal_max} קק"ל` : 'עוד לא רשמת ארוחות היום'];
     parts.push(rem.protein > 0 ? `חסרים ${Math.round(rem.protein)} ג' חלבון` : 'יעד החלבון הושג 👏');
-    if (act.recovery) parts.push(`התאוששות ${Math.round(act.recovery.value)}%`);
-    if (act.sleep) parts.push(`שינה ${r1(act.sleep.value)} שעות`);
-    if (act.steps) parts.push(`${fmt(act.steps.value)} צעדים`);
-    parts.push(d.trained ? 'אימון בוצע' : 'עוד לא התאמנת היום');
+    parts.push(d.trained ? 'אימון בוצע' : d.planned ? 'יום אימון — עוד לא התאמנת' : 'יום מנוחה');
     if (e.tdee) parts.push(`${e.balance < 0 ? 'גירעון' : 'עודף'} משוער של כ-${fmt(Math.abs(e.balance))} קק"ל`);
-    return { answer: parts.join(' · ') + '.', used: ['יומן היום', 'פעילות והתאוששות', 'הערכת הוצאה'] };
+    return { answer: parts.join(' · ') + '.', used: ['יומן היום', 'ימי אימון', 'הערכת הוצאה'] };
   }
-  if (has('כדאי להתאמן', 'להתאמן היום', 'מתאים להתאמן', 'לנוח היום')) return trainAdvice(d);
+  if (has('כדאי להתאמן', 'להתאמן היום', 'מתאים להתאמן', 'לנוח היום', 'אמור להתאמן', 'יום מנוחה', 'יום אימון')) return trainAdvice(d);
+  if (has('משקל', 'יורד', 'ירדתי', 'עליתי', 'שקילה')) return weightAnswer(has('למה', 'לא משתנה', 'תקוע', 'לא יורד'));
+  if (has('בממוצע', 'ממוצע') && has('השבוע', 'שבוע')) {
+    const wk = weekSummary();
+    return wk.avg.kcal == null ? { answer: 'השבוע עוד לא נרשמו ארוחות.', used: ['יומן השבוע'] } : { answer: `ב-${wk.logged_days} הימים המתועדים השבוע אכלת בממוצע ${fmt(wk.avg.kcal)} קק"ל, ${Math.round(wk.avg.protein)} ג' חלבון, ${Math.round(wk.avg.carbs)} ג' פחמימות ו-${Math.round(wk.avg.fat)} ג' שומן.`, used: ['יומן השבוע'] };
+  }
+  if (has('לשפר', 'לשנות', 'מה כדאי לי')) {
+    const wk = weekSummary();
+    return { answer: wk.points.length ? 'לפי השבוע האחרון: ' + wk.points.slice(0, 3).join('. ') + '.' : 'השבוע נראה טוב ביחס ליעדים — אין משהו בולט לשנות. ממשיכים ככה.', used: ['סיכום שבועי', 'אימונים'] };
+  }
   if (has('חלבון חסר', 'כמה חלבון', 'חלבון נשאר')) return { answer: `היום אכלת ${Math.round(got.protein)} ג' חלבון מתוך ${t.protein}. ` + (rem.protein > 0 ? `חסרים עוד ${Math.round(rem.protein)} ג'.` : 'הגעת ליעד 👏'), used: ['יומן הארוחות של היום', 'יעד החלבון'] };
   if (has('מה כדאי לי לאכול', 'מה לאכול', 'מה אכול')) {
     if (rem.kcal_max <= 0) return { answer: 'הגעת ליעד הקלוריות של היום. אם אתה רעב — משהו קל ועשיר בחלבון או ירקות יסתדר טוב.', used: ['יומן היום'] };
@@ -562,28 +711,18 @@ function rulesAnswer(q) {
   if (has('שרפתי באימון', 'באימון')) {
     const ws = act.workouts.filter((w) => !w.duplicate_of);
     if (!ws.length) return { answer: 'לא נרשם אימון היום.', used: ['אימונים'] };
-    return { answer: ws.map((w) => `${w.title}: ${w.kcal != null ? 'כ-' + fmt(w.kcal) + ' קק"ל' : 'אין נתון שריפה'} (${w.source === 'whoop' ? 'WHOOP' : w.source === 'apple' ? 'Apple' : 'הערכה לפי משך'})`).join(' · '), used: ['אימונים (בלי כפילויות בין מקורות)'] };
+    return { answer: ws.map((w) => `${w.title}: ${w.minutes ? `${Math.round(w.minutes)} דק' — כ-${fmt(e.eat)} קק"ל (הערכה לפי משך ומשקל)` : 'אין שעת התחלה/סיום, אז אין הערכה'}`).join(' · '), used: ['אימונים'] };
   }
   if (has('הוצאתי', 'שרפתי', 'שורף', 'גירעון', 'גרעון')) {
-    if (e.tdee == null) return { answer: (e.range ? `אין מספיק נתוני פעילות להיום, אז ההוצאה המשוערת רחבה: כ-${fmt(e.range[0])}–${fmt(e.range[1])} קק"ל. ` : '') + 'הזנת צעדים (במסך "גוף") תחדד את ההערכה.', used: ['BMR', 'אימונים'], question: 'כמה צעדים עשית היום בערך?' };
+    if (e.tdee == null) return { answer: (e.range ? `אין מספיק נתוני פעילות להיום, אז ההוצאה המשוערת רחבה: כ-${fmt(e.range[0])}–${fmt(e.range[1])} קק"ל. ` : '') + 'זו הערכה רחבה כי אין מדידת פעילות יומית — מה שחשוב באמת הוא מגמת המשקל לאורך שבועות.', used: ['BMR', 'אימונים'] };
     return { answer: `הוצאה משוערת היום: כ-${fmt(e.tdee)} קק"ל (טווח ${fmt(e.range[0])}–${fmt(e.range[1])}, ביטחון ${e.confidence}). אכלת ${fmt(got.kcal)} — ${e.balance < 0 ? 'גירעון משוער' : 'עודף משוער'} של כ-${fmt(Math.abs(e.balance))} קק"ל.`, used: ['BMR', 'פעילות יומית', 'אימונים', 'עיכול (10% מהאכילה)'] };
   }
-  if (has('צעדים')) { const st = act.steps; return st ? { answer: `היום: ${fmt(st.value)} צעדים (מקור: ${srcHe(st.source)}).`, used: [srcHe(st.source)] } : { answer: 'אין עדיין נתון צעדים להיום. אפשר להזין במסך "גוף".', used: [] }; }
-  if (has('התאוששות', 'recovery', 'ישנתי', 'שינה')) {
-    const rec = act.recovery, sl = act.sleep;
-    if (!rec && !sl) return { answer: 'אין לי נתוני שינה או התאוששות להיום. אפשר להזין אותם במסך "גוף" (מ-WHOOP או מהשעון).', used: [] };
-    const avg = (k) => { const v = series(k, 8).filter((x) => x.d < d.day).map((x) => x.v); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
-    const parts = [];
-    if (rec) { const a = avg('recovery'); parts.push(`התאוששות ${Math.round(rec.value)}%${a != null ? ` (ממוצע השבוע ${Math.round(a)}%)` : ''}`); }
-    if (sl) { const a = avg('sleep'); parts.push(`שינה ${r1(sl.value)} שעות${a != null ? ` (ממוצע ${r1(a)})` : ''}`); }
-    return { answer: parts.join(' · ') + '.', used: [...new Set([rec, sl].filter(Boolean).map((x) => srcHe(x.source)))] };
-  }
-  if (has('השבוע') && has('התקדמתי', 'התקדמות', 'איך היה')) {
+  if (has('השבוע') && has('התקדמתי', 'התקדמות', 'איך היה', 'נראה')) {
     const wk = weekSummary();
     const parts = [`השבוע ${wk.workouts} אימונים`];
     if (wk.avg.kcal != null) parts.push(`ממוצע ${fmt(wk.avg.kcal)} קק"ל ו-${Math.round(wk.avg.protein)} ג' חלבון ביום (${wk.logged_days} ימים מתועדים)`);
     if (wk.improving.length) parts.push(`משתפר ב: ${wk.improving.slice(0, 3).join(', ')}`);
-    if (wk.weight_trend.length >= 2) parts.push(`משקל: ${wk.weight_trend[0].weight} → ${wk.weight_trend.at(-1).weight} ק"ג`);
+    if (wk.weight_avg != null) parts.push(`ממוצע משקל ${wk.weight_avg} ק"ג${wk.weight_change != null ? ` (${wk.weight_change > 0 ? '+' : ''}${wk.weight_change} מול השבוע הקודם)` : ''}`);
     return { answer: parts.join(' · ') + '.' + (wk.points.length ? ' ' + wk.points[0] + '.' : ''), used: ['יומן השבוע', 'אימונים', 'מדידות'] };
   }
   if (has('התקדמתי', 'מתחזק', 'התקדמות', 'חודש הקודם')) {
@@ -595,59 +734,87 @@ function rulesAnswer(q) {
   return { answer: '', used: [], intent: 'unknown' };
 }
 function coachContext() {
-  const d = daySummary();
-  return { profile: profile(), today: { day: d.day, intake: d.intake, remaining: d.remaining, targets: d.targets, weight: d.weight, energy: d.energy, trained: d.trained },
-    today_meals: d.meals.map((m) => ({ time: m.time, items: m.items.map((i) => [i.name, i.grams, i.kcal, i.protein]) })),
-    today_activity: Object.fromEntries(Object.entries(d.activity).filter(([k]) => k !== 'workouts').map(([k, v]) => [k, v ? { value: v.value, source: v.source } : null])),
-    recovery_7d: series('recovery', 7), sleep_7d: series('sleep', 7), yesterday_intake: intake(addDays(today(), -1)), week: weekSummary(),
-    exercises: exerciseProgress().slice(0, 10), measures: measures().slice(-4), recent_workouts: workoutsOf(null, 6).map((w) => ({ day: w.day, title: w.title, groups: w.groups, sets: w.sets.slice(0, 12) })),
-    frequent_foods: D.foods.slice().sort((a, b) => b.uses - a.uses).slice(0, 12).map((f) => ({ name: f.name, per100: f.per100 })) };
+  const d = daySummaryFull(), p = profile(), w = weightAnalysis();
+  return { now: `${d.weekday} ${d.day} ${hhmm()}`, profile: { name: p.name, age: p.age, sex: p.sex, height_cm: p.height_cm, goals: p.goals, targets: p.targets, train_days: (p.train_days || []).map((i) => WD[i]) },
+    today: { day_type: d.day_type === 'training' ? 'יום אימון' : 'יום מנוחה', trained: d.trained, intake: d.intake, remaining: d.remaining, energy_estimate: { bmr: d.energy.bmr, tdee: d.energy.tdee, range: d.energy.range },
+      meals: d.meals.map((m) => ({ time: m.time, items: m.items.map((i) => `${i.name} ${i.grams}ג' = ${Math.round(i.kcal)} קק"ל, ${r1(i.protein)}ג' חלבון`) })) },
+    weight: w.has ? { start: w.start, latest: w.latest, total_change: w.total, avg_7d: w.avg7, prev_7d: w.prev7, week_change: w.week_change, month_change: w.month_change, trend_kg_per_week: w.rate_week, trend: w.trend, recent: w.entries.slice(0, 10).map((e) => `${e.day} ${e.kg}`) } : 'אין שקילות',
+    measures: measures().slice(-3).map(({ photo, ...m }) => m), week: (({ days, ...x }) => x)(weekSummary()),
+    exercises: exerciseProgress().slice(0, 10).map((x) => ({ exercise: x.exercise, sessions: x.sessions, trend: x.trend, best: x.pr, last: x.series.at(-1) })),
+    recent_workouts: workoutsOf(null, 6).map((x) => ({ day: x.day, title: x.title, sets: x.sets.slice(0, 15).map((s) => `${s.exercise} ${s.weight ?? '-'}×${s.reps ?? '-'}`) })),
+    frequent_foods: D.foods.slice().sort((a, b) => b.uses - a.uses).slice(0, 10).map((f) => `${f.name}: ${f.per100.kcal} קק"ל, ${f.per100.protein}ג' חלבון ל-100ג'`) };
 }
-async function gemini(key, payload) {
-  const body = { systemInstruction: { parts: [{ text: SYSTEM }] }, contents: [{ role: 'user', parts: [{ text: JSON.stringify(payload) }] }],
-    generationConfig: { responseMimeType: 'application/json', temperature: 0.4, maxOutputTokens: 1500,
-      responseSchema: { type: 'OBJECT', properties: { answer: { type: 'STRING' }, used: { type: 'ARRAY', items: { type: 'STRING' } }, question: { type: 'STRING' } }, required: ['answer', 'used'] } } };
-  let last = 'busy';
-  for (const m of ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash']) {
-    const b = m.startsWith('gemini-2.5') ? { ...body, generationConfig: { ...body.generationConfig, thinkingConfig: { thinkingBudget: 0 } } } : body;
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(key)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
-    if (r.status === 429 || r.status === 503 || r.status === 404) { last = String(r.status); continue; }
-    if (!r.ok) throw new Error(r.status === 400 || r.status === 403 ? 'key' : String(r.status));
-    const j = await r.json();
-    return { data: JSON.parse((j.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('') || '{}'), model: m };
-  }
-  throw new Error(last);
+const COACH_SYS = 'אתה המאמן האישי באפליקציית MY FIT. מדבר עברית טבעית, חמה וקצרה (2–6 משפטים), כמו מאמן שמכיר את המתאמן — לא כמו רובוט שמקריא נתונים. ' +
+  'השתמש רק בנתונים שב-DATA. אסור להמציא מספרים, ערכים תזונתיים, אחוזי שומן או נתונים שלא נמדדו. אם חסר נתון — תגיד שאין לך אותו ותציע איך להשיג אותו. ' +
+  'הוצאה קלורית היא הערכה בלבד. אל תשנה יעדים בעצמך ואל תוסיף קלוריות בגלל אימון; אפשר להציע שינוי ולהשאיר את ההחלטה למתאמן. ' +
+  'במשקל: תסתכל על ממוצעים ומגמה, לא על שקילה בודדת; תנודות של יום-יומיים הן לרוב נוזלים. תומך, לא שיפוטי, לא אובססיבי. בלי אבחנות רפואיות. ' +
+  'בסוף, בשורה נפרדת, כתוב "מבוסס על:" ורשימה קצרה של הנתונים שבהם השתמשת.';
+async function claudeAnswer(q, base) {
+  const sample = await window.claude?.use?.('sample').catch(() => null);
+  if (!sample) return null;
+  const hist = D.chat.slice(-8, -1).map((c) => `${c.role === 'user' ? 'מתאמן' : 'מאמן'}: ${c.text}`).join('\n');
+  const prompt = `${COACH_SYS}\n\nDATA (JSON, נתוני האפליקציה האמיתיים):\n${JSON.stringify(coachContext())}\n\n${hist ? 'השיחה עד עכשיו:\n' + hist + '\n\n' : ''}` +
+    (base.answer ? `חישוב של מנוע הכללים (מדויק, אפשר להיעזר): ${base.answer}\n\n` : '') + `השאלה: ${q}`;
+  const r = await sample(prompt, { modelTier: 'default', cache: false });
+  const text = String(r?.text || '').trim();
+  if (!text) return null;
+  const m = text.match(/\n\s*מבוסס על:\s*(.+)\s*$/);
+  return { answer: m ? text.slice(0, m.index).trim() : text, used: m ? m[1].split(/[,،·]/).map((x) => x.trim()).filter(Boolean).slice(0, 6) : [] };
 }
+let aiState = 'unknown';
 async function ask(q) {
   D.chat.push({ id: nid(), role: 'user', text: q.slice(0, 2000), created_at: now() });
   let base = rulesAnswer(q), engine = 'rules';
-  const key = (D.settings.gemini_key || '').trim();
-  if (key) {
-    try {
-      const hist = D.chat.slice(-10).map((c) => ({ role: c.role, text: c.text }));
-      const { data, model } = await gemini(key, { question: q, CONTEXT: coachContext(), conversation: hist, rules_engine_answer: base.answer });
-      if (data?.answer) { base = { answer: data.answer, used: data.used || [], question: data.question }; engine = `gemini · ${model}`; }
-    } catch (e) {
-      base.engine_error = e.message === 'key' ? 'מפתח Gemini לא תקין — אפשר לבדוק אותו בהגדרות. הוצגה תשובה ממנוע הכללים' : 'Gemini לא זמין כרגע (עומס או אין רשת) — הוצגה תשובה ממנוע הכללים';
+  if (window.claude?.use && aiState !== 'not_granted') {
+    try { const r = await claudeAnswer(q, base); if (r?.answer) { base = { ...r, question: null }; engine = 'claude'; aiState = 'ok'; } }
+    catch (e) {
+      if (e?.code === 'not_granted') aiState = 'not_granted';
+      base.engine_error = e?.code === 'not_granted' ? 'לא אישרת למאמן להשתמש ב-Claude — עונה מנוע הכללים (אפשר לאשר בפעם הבאה)' : e?.code === 'rate_limited' ? 'יותר מדי שאלות ברגע — ענה מנוע הכללים. נסה שוב בעוד דקה' : 'Claude לא זמין כרגע — ענה מנוע הכללים';
     }
   }
-  if (!base.answer) base.answer = 'אני יודע לענות כרגע על: איך אני היום, כמה אכלתי, כמה חלבון חסר, מה לאכול עכשיו, האם להתאמן היום, כמה הוצאתי, BMR, צעדים, שינה והתאוששות, והתקדמות. עם מפתח Gemini (חינמי, בהגדרות) אפשר לשאול כל שאלה.';
+  if (!base.answer) base.answer = 'אני יודע לענות כאן על: איך אני היום, כמה נשאר לי, מה לאכול, האם להתאמן היום, האם אני יורד במשקל, למה המשקל לא זז, ממוצע השבוע, התקדמות באימונים ומה לשפר.';
   base.engine = engine;
   D.chat.push({ id: nid(), role: 'coach', text: base.answer, meta: { used: base.used, engine }, created_at: now() });
   return base;
 }
 
 // ================================================================ ניתוב בקשות (אותם נתיבים כמו בשרת)
-function aiStatus() { return D.settings.gemini_key ? { status: 'connected', engine: 'gemini', label: 'Gemini (המפתח שלך, שמור במכשיר)' } : { status: 'not_configured', engine: 'rules', label: 'מנוע כללים — עונה על השאלות הנפוצות. מפתח Gemini חינמי בהגדרות יאפשר כל שאלה' }; }
-const SOURCES = () => ({ local: true,
-  whoop: { status: 'needs_server', label: 'דורש שרת — WHOOP מחזיר נתונים רק לכתובת שרת קבועה. בינתיים אפשר להזין התאוששות, שינה ו-Strain ידנית' },
-  apple: { status: 'needs_server', records: 0, last: null, label: 'סנכרון אוטומטי דורש שרת. בינתיים אפשר להזין צעדים, קלוריות פעילות ומשקל ידנית',
-    healthkit_direct: 'לא אפשרי באפליקציית ווב — Apple מתירה HealthKit רק לאפליקציה מקורית (דורש חשבון מפתח Apple, $99 לשנה)' } });
+function aiStatus() {
+  if (window.claude?.use && aiState !== 'not_granted') return { status: 'connected', engine: 'claude', label: 'המאמן עונה בעזרת Claude, על סמך הנתונים שלך באפליקציה' };
+  return { status: 'not_configured', engine: 'rules', label: 'מנוע כללים — עונה על השאלות הנפוצות מתוך הנתונים שלך' };
+}
+const storage = () => ({ cloud: CLOUD, note: cloudNote, ...(CLOUD ? cloud.cloudStatus() : {}) });
 
-export async function init() {
-  if (D) return;
-  D = (await readAll()) || blank();
-  D = { ...blank(), ...D };
+let _init = null;
+export function init() { return (_init ||= _doInit()); }
+// בתוך Claude הדף רץ במסגרת; window.claude עשוי להופיע רגע אחרי הטעינה
+async function claudeReady() {
+  if (window.claude?.use) return true;
+  if (window.self === window.top) return false;
+  for (let i = 0; i < 20 && !window.claude?.use; i++) await new Promise((r) => setTimeout(r, 100));
+  return !!window.claude?.use;
+}
+async function _doInit() {
+  const local = await readAll();
+  if (await claudeReady() && await cloud.connect()) {
+    const r = await cloud.load();
+    if (r.ok) {
+      CLOUD = true;
+      const hasCloud = !!r.docs.core;
+      if (hasCloud) {
+        D = cloud.join(r.docs, blank);
+        // תמונות התקדמות נשמרות רק במכשיר: מחזירים אותן מהעותק המקומי
+        const lp = new Map((local?.measures || []).filter((m) => m.data?.photo && m.data.photo !== 'local').map((m) => [m.id, m.data.photo]));
+        for (const m of D.measures) { if (m.data.photo === 'local') { if (lp.has(m.id)) m.data.photo = lp.get(m.id); else delete m.data.photo; } }
+      }
+      else D = local ? { ...blank(), ...local } : blank(); // ענן ריק: מעבירים לענן את מה שיש במכשיר
+      profile();
+      await save();
+      return;
+    }
+    cloudNote = 'לא הצלחתי להתחבר לשמירה בענן — הנתונים נשמרים כרגע במכשיר בלבד';
+  }
+  D = local ? { ...blank(), ...local } : blank();
   profile();
   await save();
   try { if (navigator.storage?.persist) await navigator.storage.persist(); } catch { /* */ }
@@ -659,17 +826,26 @@ export async function handle(url, { method = 'GET', body } = {}) {
   const seg = p.split('/'), id = +seg[1];
   const R = async () => {
     switch (`${method} ${seg.map((x, i) => (i > 0 && /^\d+$/.test(x) ? ':id' : x)).join('/')}`) {
-      case 'GET me': return { user: { name: profile().name, email: null }, profile: profile(), sources: SOURCES(), ai: aiStatus(), local: true, settings: { usda_key: !!D.settings.usda_key, gemini_key: !!D.settings.gemini_key } };
+      case 'GET me': return { user: { name: profile().name, email: null }, profile: profile(), ai: aiStatus(), local: true, storage: storage(), foods_builtin: FOODDB.length };
       case 'PUT profile': return saveProfile(body || {});
       case 'PUT settings': {
         for (const k of ['usda_key', 'gemini_key']) if (k in (body || {})) { const v = String(body[k] || '').trim(); if (v) D.settings[k] = v; else delete D.settings[k]; }
         return { ok: true, usda_key: !!D.settings.usda_key, gemini_key: !!D.settings.gemini_key };
       }
-      case 'GET day': return daySummary(q.get('day') || today());
+      case 'GET day': return daySummaryFull(q.get('day') || today());
+      case 'GET live': return { live: D.live || null };
+      case 'PUT live': { const l = body?.live ?? null; if (l && JSON.stringify(l).length > 60000) throw new HttpError(422, 'האימון הפעיל גדול מדי'); D.live = l; return { ok: true }; }
+      case 'GET weight': return weightAnalysis();
+      case 'POST weight': return addWeighin(body || {});
+      case 'DELETE weight/:id': { const n = D.weighins.length; D.weighins = D.weighins.filter((x) => x.id !== id); if (n === D.weighins.length) throw new HttpError(404, 'השקילה לא נמצאה'); return { ok: true }; }
+      case 'GET templates': return { templates: clone(D.templates) };
+      case 'POST templates': return saveTemplate(body || {});
+      case 'PUT templates/:id': return saveTemplate(body || {}, id);
+      case 'DELETE templates/:id': D.templates = D.templates.filter((x) => x.id !== id); return { ok: true };
       case 'GET week': return weekSummary();
       case 'GET period': return periodSummary();
       case 'GET history': return historyOf(q.get('day') || today());
-      case 'GET days': return { days: [...new Set([...D.meals, ...D.workouts, ...D.measures, ...D.activity].map((x) => x.day))].sort().reverse().slice(0, 400) };
+      case 'GET days': return { days: [...new Set([...D.meals, ...D.workouts, ...D.measures, ...D.weighins].map((x) => x.day))].sort().reverse().slice(0, 400) };
       case 'GET series': return { kind: q.get('kind'), points: series(q.get('kind'), +q.get('days') || 30) };
       case 'POST activity': return addActivity(body || {});
       case 'POST parse': {
@@ -679,8 +855,10 @@ export async function handle(url, { method = 'GET', body } = {}) {
       }
       case 'GET foods/search': {
         const qq = q.get('q') || '', [, query] = foodOf(qq);
+        const built = builtinSearch(qq), saved = savedMatches(qq, null);
+        if (built.length || saved.length) return { options: [...saved, ...built], error: null };
         const res = await usdaSearch(query || qq, stateOf(qq));
-        return { options: [...savedMatches(qq, null), ...res.options], error: res.ok ? null : res.error };
+        return { options: res.options, error: res.ok ? (res.options.length ? null : 'לא נמצא — אפשר להזין מהתווית') : res.error };
       }
       case 'GET foods/barcode/:id': return barcode(seg[2]);
       case 'GET foods': return { foods: D.foods.slice().sort((a, b) => b.favorite - a.favorite || b.uses - a.uses || a.name.localeCompare(b.name)).map(clone) };
@@ -703,7 +881,7 @@ export async function handle(url, { method = 'GET', body } = {}) {
       case 'GET measures/:id/photo': { const m = D.measures.find((x) => x.id === id); if (!m?.data.photo) throw new HttpError(404, 'אין תמונה'); return { photo: m.data.photo }; }
       case 'POST coach': return ask(String(body?.q || '').slice(0, 2000));
       case 'GET coach': return { messages: D.chat.slice(-60).map((c) => ({ role: c.role, text: c.text, meta: c.meta || {}, created_at: c.created_at })), ai: aiStatus() };
-      case 'GET sources': return { ...SOURCES(), ingest_url: null };
+
       case 'GET export.json': return exportAll();
       case 'POST import': return importAll(body);
       default: throw new HttpError(404, 'הפעולה לא קיימת במצב מקומי');

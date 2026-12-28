@@ -16,13 +16,14 @@ def main() -> None:
     if OUT.exists():
         shutil.rmtree(OUT)
     OUT.mkdir(parents=True)
-    for f in ["fit.js", "local.js", "fit.css", "icon-180.png", "icon-192.png", "icon-512.png"]:
+    for f in ["fit.js", "local.js", "cloud.js", "foods-db.js", "fit.css", "icon-180.png", "icon-192.png", "icon-512.png"]:
         shutil.copy(SRC / f, OUT / f)
 
     html = (SRC / "index.html").read_text(encoding="utf-8")
     html = html.replace("/fit/manifest.webmanifest", "./manifest.webmanifest")
     html = re.sub(r'(["\'])/static/fit/', r"\1./", html)
     html = html.replace('<script type="module"', '<script>window.MYFIT_LOCAL = 1;</script>\n<script type="module"', 1)
+    html = html.replace("<title>MY FIT</title>", "<title>MY FIT</title>\n<meta name=\"claude:search\" content=\"אפליקציית כושר ותזונה אישית בעברית: רישום ארוחות בשפה חופשית עם ערכים מטבלת USDA, ספירת קלוריות וחלבון שנשארו, יומן אימונים עם טיימר מנוחה, מעקב משקל ומדידות עם גרפים, וסיכום שבועי. עיצוב נקי בהיר עם כרטיס כחול כהה. Calorie counter, workout log, weight tracker.\">", 1)
     (OUT / "index.html").write_text(html, encoding="utf-8")
 
     man = json.loads((SRC / "manifest.webmanifest").read_text(encoding="utf-8"))
@@ -32,9 +33,9 @@ def main() -> None:
     (OUT / "manifest.webmanifest").write_text(json.dumps(man, ensure_ascii=False, indent=1), encoding="utf-8")
 
     ver = str(int((SRC / "fit.js").stat().st_mtime))
-    (OUT / "sw.js").write_text(f"""// MY FIT (מקומי): מעטפת האפליקציה במטמון כדי שתיפתח גם בלי רשת. הנתונים עצמם נשמרים ב-IndexedDB, לא כאן.
+    (OUT / "sw.js").write_text(f"""// MY FIT (מקומי): מעטפת האפליקציה במטמון כדי שתיפתח גם בלי רשת. הנתונים עצמם נשמרים בענן הפרטי (בתוך Claude) או ב-IndexedDB, לא כאן.
 const V = 'myfit-local-{ver}';
-const SHELL = ['./', './index.html', './fit.js', './local.js', './fit.css', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
+const SHELL = ['./', './index.html', './fit.js', './local.js', './cloud.js', './foods-db.js', './fit.css', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', (e) => {{ e.waitUntil(caches.open(V).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); }});
 self.addEventListener('activate', (e) => {{ e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== V).map((k) => caches.delete(k)))).then(() => self.clients.claim())); }});
 self.addEventListener('fetch', (e) => {{
@@ -44,7 +45,7 @@ self.addEventListener('fetch', (e) => {{
     .catch(() => caches.match(e.request, {{ ignoreSearch: true }}).then((m) => m || caches.match('./index.html'))));
 }});
 """, encoding="utf-8")
-    (OUT / "README.md").write_text("---\ntitle: MY FIT\nemoji: 💪\ncolorFrom: blue\ncolorTo: indigo\nsdk: static\npinned: false\n---\n\nMY FIT — אפליקציית כושר ותזונה אישית. הנתונים נשמרים רק במכשיר של המשתמש.\n", encoding="utf-8")
+    (OUT / "README.md").write_text("---\ntitle: MY FIT\nemoji: 💪\ncolorFrom: blue\ncolorTo: indigo\nsdk: static\npinned: false\n---\n\nMY FIT — אפליקציית כושר ותזונה אישית. בלי שרת ובלי שירותים חיצוניים.\n", encoding="utf-8")
     print(f"נבנה: {OUT}")
 
 
