@@ -42,7 +42,7 @@ const month = (day) => String(day || '').slice(0, 7) || 'none';
 // D (כל הנתונים) → מסמכים
 export function split(D) {
   const out = {
-    core: { v: D.v, seq: D.seq, profile: D.profile, settings: D.settings || {}, foods: D.foods, templates: D.templates || [], weighins: D.weighins || [], live: D.live || null },
+    core: { v: D.v, seq: D.seq, profile: D.profile, settings: D.settings || {}, foods: D.foods, templates: D.templates || [], weighins: D.weighins || [], live: D.live || null, checkins: (D.checkins || []).slice(-60), exmeta: D.exmeta || {} },
     measures: { measures: D.measures.map((m) => ({ ...m, data: { ...m.data, photo: m.data.photo ? 'local' : undefined } })) },
     chat: { chat: D.chat.slice(-80) },
     activity: { activity: D.activity.slice(-400) },
@@ -58,7 +58,7 @@ export function split(D) {
 export function join(docs, blank) {
   const D = blank();
   const core = docs.core || {};
-  Object.assign(D, { v: core.v || 1, seq: core.seq || 1, profile: core.profile || null, settings: core.settings || {}, foods: core.foods || [], templates: core.templates || [], weighins: core.weighins || [], live: core.live || null });
+  Object.assign(D, { v: core.v || 1, seq: core.seq || 1, profile: core.profile || null, settings: core.settings || {}, foods: core.foods || [], templates: core.templates || [], weighins: core.weighins || [], live: core.live || null, checkins: core.checkins || [], exmeta: core.exmeta || {} });
   D.measures = (docs.measures?.measures || []).map((m) => ({ ...m, data: { ...m.data } }));
   D.chat = docs.chat?.chat || [];
   D.activity = docs.activity?.activity || [];

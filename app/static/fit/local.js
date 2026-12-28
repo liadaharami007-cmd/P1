@@ -7,7 +7,7 @@ import * as cloud from './cloud.js';
 // ================================================================ אחסון
 const DBN = 'myfit', ST = 'kv';
 let D = null, _idb = null, CLOUD = false, cloudNote = null;
-const blank = () => ({ v: 2, seq: 1, profile: null, foods: [], meals: [], items: [], workouts: [], measures: [], activity: [], chat: [], settings: {}, weighins: [], templates: [] });
+const blank = () => ({ v: 2, seq: 1, profile: null, foods: [], meals: [], items: [], workouts: [], measures: [], activity: [], chat: [], settings: {}, weighins: [], templates: [], checkins: [], exmeta: {} });
 function idb() {
   if (_idb) return _idb;
   _idb = new Promise((res, rej) => {
@@ -56,7 +56,7 @@ const DEFAULT_PROFILE = {
   name: '', age: 18, sex: 'male', height_cm: 171,
   goals: ['ירידה הדרגתית באחוזי השומן', 'שמירה על מסת השריר', 'בניית שריר ושיפור כוח', 'שיפור הכושר והפעילות היומית', 'שגרה שאפשר להתמיד בה'],
   targets: { kcal_min: 2450, kcal_max: 2500, protein: 180, carbs: 260, fat: 80 },
-  workouts_per_week: 4, measure_every_days: 42, train_days: [0, 1, 3, 4],
+  workouts_per_week: 4, measure_every_days: 42, train_days: [0, 1, 3, 4], checkin_every: 7, checkin_wd: 5,
   source_priority: { workout: ['whoop', 'apple', 'manual'], steps: ['apple', 'whoop', 'manual'], active_kcal: ['apple', 'whoop', 'manual'], weight: ['manual', 'apple'] },
 };
 const INITIAL_MEASURE = { weight: 111.5, belly: 117, arm_r: 42, arm_l: 44, leg_r: 84, leg_l: 75 };
@@ -73,9 +73,12 @@ function saveProfile(data) {
   const cur = profile();
   if (data.train_days != null) {
     const td = [...new Set((data.train_days || []).map(Number).filter((x) => Number.isInteger(x) && x >= 0 && x <= 6))].sort();
-    data = { ...data, train_days: td, workouts_per_week: td.length };
+    data = { ...data, train_days: td };
   }
-  for (const k of ['name', 'age', 'sex', 'height_cm', 'goals', 'targets', 'workouts_per_week', 'measure_every_days', 'source_priority', 'train_days']) {
+  if (data.checkin_every != null) data = { ...data, checkin_every: +data.checkin_every === 14 ? 14 : 7 };
+  if (data.checkin_wd != null) data = { ...data, checkin_wd: Math.max(0, Math.min(6, Math.round(+data.checkin_wd) || 0)) };
+  if (data.workouts_goal != null) { const g = Math.round(+data.workouts_goal); if (!(g >= 1 && g <= 7)) throw new HttpError(422, 'יעד אימונים שבועי: 1–7'); data = { ...data, workouts_per_week: g }; }
+  for (const k of ['name', 'age', 'sex', 'height_cm', 'goals', 'targets', 'workouts_per_week', 'measure_every_days', 'source_priority', 'train_days', 'checkin_every', 'checkin_wd']) {
     if (data[k] == null) continue;
     if (k === 'targets') {
       const t = {};
@@ -337,10 +340,12 @@ function intake(day) {
 const minutesBetween = (a, b) => { const t0 = pt(a), t1 = pt(b); return t0 && t1 ? Math.max(0, (t1 - t0) / 60000) : null; };
 const cleanSets = (sets) => (sets || []).filter((s) => (s.exercise || '').trim()).map((s, i) => ({
   exercise: s.exercise.trim(), idx: i, weight: s.weight === '' || s.weight == null ? null : +s.weight, reps: s.reps === '' || s.reps == null ? null : Math.round(+s.reps), rest_sec: s.rest_sec ?? null }));
+const RATING = { 1: 'קשה / לא הלך', 2: 'חלש', 3: 'בסדר', 4: 'טוב', 5: 'מצוין' };
+const rating = (v) => (v == null || v === '' ? null : Math.max(1, Math.min(5, Math.round(+v))) || null);
 function addWorkout(data) {
   if (!data.sets?.length && !data.title) throw new HttpError(422, 'אימון צריך שם או לפחות סט אחד');
   const w = { id: nid(), day: data.day || today(), start: data.start || null, end: data.end || null, title: data.title || 'אימון כוח', groups: data.groups || [],
-    notes: data.notes || null, sets: cleanSets(data.sets), created_at: now() };
+    notes: data.notes || null, sets: cleanSets(data.sets), rating: rating(data.rating), created_at: now() };
   D.workouts.push(w);
   return workout(w.id);
 }
@@ -349,6 +354,7 @@ function updateWorkout(id, data) {
   if (!w) throw new HttpError(404, 'האימון לא נמצא');
   for (const k of ['day', 'start', 'end', 'title', 'groups', 'notes']) if (k in data && !(k === 'title' && !data.title) && !(k === 'day' && !data.day)) w[k] = data[k];
   if ('sets' in data) w.sets = cleanSets(data.sets);
+  if ('rating' in data) w.rating = rating(data.rating);
   return workout(id);
 }
 function workout(id) {
@@ -374,11 +380,17 @@ function exerciseProgress() {
     const cur = pr[s.exercise];
     if (!cur || s.weight > cur.weight || (s.weight === cur.weight && s.reps > cur.reps)) pr[s.exercise] = { weight: s.weight, reps: s.reps, day: w.day };
   }
+  const top = {};
+  for (const w of D.workouts) for (const s of w.sets) if (s.weight) { const t = (top[s.exercise] ||= {}); const c = t[w.day]; if (!c || s.weight > c.w || (s.weight === c.w && (s.reps || 0) > c.r)) t[w.day] = { w: s.weight, r: s.reps || 0 }; }
   return Object.entries(by).map(([ex, days]) => {
     const keys = Object.keys(days).sort(), seq = keys.map((k) => days[k]), last4 = seq.slice(-4);
+    const tk = Object.keys(top[ex] || {}).sort(), tops = tk.map((k) => ({ day: k, weight: top[ex][k].w, reps: top[ex][k].r }));
+    const meta = (D.exmeta || {})[ex] || {};
     let trend = 'מעט נתונים';
     if (last4.length >= 2) { const ch = (last4.at(-1) - last4[0]) / last4[0]; trend = ch >= 0.025 ? 'משתפר' : last4.length >= 4 && ch <= 0 ? 'תקוע' : 'יציב'; }
-    return { exercise: ex, sessions: seq.length, trend, series: keys.map((k) => ({ day: k, e1rm: days[k] })), pr: pr[ex] || null };
+    const first = tops[0] || null, lastT = tops.at(-1) || null;
+    return { exercise: ex, sessions: seq.length, trend, series: keys.map((k) => ({ day: k, e1rm: days[k] })), pr: pr[ex] || null, tops, first, last: lastT,
+      change: first && lastT && tops.length >= 2 ? r1(lastT.weight - first.weight) : null, last_day: keys.at(-1), setting: meta.setting || null, machine: !!meta.machine };
   }).sort((a, b) => b.sessions - a.sessions);
 }
 // הביצוע האחרון בכל תרגיל (לאימון חי: "בפעם הקודמת: 40×10, 40×9")
@@ -466,6 +478,128 @@ function weightAnalysis() {
 }
 const WEIGH_TIP = 'מתי להישקל: בבוקר, אחרי שירותים ולפני אוכל ושתייה, באותו משקל ובבגדים דומים. 3–4 פעמים בשבוע מספיק — מסתכלים על הממוצע השבועי, לא על מספר בודד. אם השקילה מלחיצה, אפשר לרדת לפעם-פעמיים בשבוע.';
 
+// ================================================================ מכונות: כיוון מושב/הערה לכל תרגיל
+function saveExMeta(b) {
+  const name = String(b.exercise || '').trim().slice(0, 60);
+  if (!name) throw new HttpError(422, 'חסר שם תרגיל');
+  const cur = (D.exmeta ||= {})[name] || {};
+  const next = { ...cur, ...('setting' in b ? { setting: String(b.setting || '').trim().slice(0, 60) || null } : {}), ...('machine' in b ? { machine: !!b.machine } : {}) };
+  D.exmeta[name] = next;
+  return { exercise: name, ...next };
+}
+
+// ================================================================ שבוע אימונים (ראשון–שבת) מול היעד השבועי
+const weekStart = (day) => addDays(day, -weekday(day));
+function trainWeek(day = today()) {
+  const p = profile(), goal = p.workouts_per_week || 4, from = weekStart(day);
+  const days = Array.from({ length: 7 }, (_, i) => addDays(from, i)).map((d) => ({ day: d, wd: weekday(d), planned: (p.train_days || []).includes(weekday(d)),
+    workouts: D.workouts.filter((w) => w.day === d).map((w) => ({ id: w.id, title: w.title, rating: w.rating || null, sets: w.sets.length })) }));
+  const done = days.filter((x) => x.workouts.length).length; // ימי אימון (שני אימונים באותו יום = יום אחד)
+  const weeks = [];
+  for (let k = 1; k <= 12; k++) {
+    const f = addDays(from, -7 * k), t = addDays(f, 6);
+    const n = new Set(D.workouts.filter((w) => w.day >= f && w.day <= t).map((w) => w.day)).size;
+    weeks.push({ from: f, done: n, goal });
+  }
+  const first = D.workouts.length ? D.workouts.map((w) => w.day).sort()[0] : null;
+  let streak = 0; for (const w of weeks) { if (first && w.from + '' < weekStart(first)) break; if (w.done >= goal) streak++; else break; }
+  if (done >= goal) streak++;
+  const rated = D.workouts.filter((w) => w.rating && w.day >= addDays(from, -27)).map((w) => w.rating);
+  const leftDays = days.filter((x) => x.day > day).length + (days.find((x) => x.day === day)?.workouts.length ? 0 : 1);
+  return { from, to: addDays(from, 6), goal, done, left: Math.max(0, goal - done), left_days: leftDays, days, streak, weeks: weeks.slice(0, 8).reverse(),
+    avg_rating_4w: rated.length ? r1(mean(rated)) : null, ratings: RATING };
+}
+
+// ================================================================ צ'ק-אין תקופתי (שבועי / דו-שבועי): משקל, תזונה, אימונים → מסקנה + המלצה (שינוי יעד רק באישור)
+function checkinDue(day = today()) {
+  const p = profile(), every = p.checkin_every || 7, wd = p.checkin_wd ?? 5, last = (D.checkins || []).slice().sort((a, b) => a.day.localeCompare(b.day)).at(-1);
+  let next = last ? addDays(last.day, every - 3) : day;
+  while (weekday(next) !== wd) next = addDays(next, 1);
+  if (!last) { const first = dailyWeights()[0]?.d; if (first && first <= addDays(day, -(every - 1))) next = day; } // יש כבר תקופה מלאה של נתונים — אפשר לעשות עכשיו
+  return { next, due: day >= next, overdue_days: day > next ? Math.round((new Date(day + 'T12:00:00') - new Date(next + 'T12:00:00')) / 864e5) : 0, every, wd, wd_name: WD[wd], last: last ? { day: last.day, verdict: last.verdict } : null };
+}
+function bmr(p, w) { return Math.round(10 * w + 6.25 * p.height_cm - 5 * p.age + (p.sex === 'female' ? -161 : 5)); }
+function checkinReport(feel = {}, day = today()) {
+  const p = profile(), t = p.targets, every = p.checkin_every || 7, from = addDays(day, -(every - 1)), pf = addDays(from, -every), pt = addDays(from, -1);
+  const pts = dailyWeights(), cur = pts.filter((x) => x.d >= from && x.d <= day), prev = pts.filter((x) => x.d >= pf && x.d <= pt);
+  const prevCk = (D.checkins || []).filter((c) => c.day < day).sort((a, b) => a.day.localeCompare(b.day)).at(-1) || null;
+  const wAvg = cur.length ? r1(mean(cur.map((x) => x.v))) : null;
+  let base = null, baseLabel = null;
+  if (prev.length) { base = r1(mean(prev.map((x) => x.v))); baseLabel = 'ממוצע התקופה הקודמת'; }
+  else if (prevCk?.weight_avg) { base = prevCk.weight_avg; baseLabel = `צ'ק-אין קודם (${prevCk.day})`; }
+  else if (pts.length && pts[0].d < from) { base = pts[0].v; baseLabel = `משקל התחלתי (${pts[0].d})`; }
+  const spanDays = base == null ? null : prev.length ? every : prevCk?.weight_avg ? Math.max(7, Math.round((new Date(day + 'T12:00:00') - new Date(prevCk.day + 'T12:00:00')) / 864e5)) : Math.max(7, Math.round((new Date(day + 'T12:00:00') - new Date(pts[0].d + 'T12:00:00')) / 864e5));
+  const change = wAvg != null && base != null ? r1(wAvg - base) : null;
+  const perWeek = change != null ? change / (spanDays / 7) : null;
+  const pct = perWeek != null && wAvg ? -perWeek / wAvg * 100 : null; // חיובי = ירידה
+  const days = Array.from({ length: every }, (_, i) => addDays(from, i)), per = days.map((d) => ({ d, ...intake(d) })), logged = per.filter((x) => x.kcal);
+  const avgK = logged.length ? Math.round(mean(logged.map((x) => x.kcal))) : null, avgP = logged.length ? Math.round(mean(logged.map((x) => x.protein))) : null;
+  const inRange = logged.filter((x) => x.kcal >= t.kcal_min * 0.93 && x.kcal <= t.kcal_max * 1.07).length;
+  const wDays = new Set(D.workouts.filter((w) => w.day >= from && w.day <= day).map((w) => w.day)).size, wGoal = Math.round((p.workouts_per_week || 4) * every / 7);
+  const rated = D.workouts.filter((w) => w.day >= from && w.day <= day && w.rating).map((w) => w.rating);
+  const prog = exerciseProgress(), up = prog.filter((x) => x.trend === 'משתפר').map((x) => x.exercise), stuck = prog.filter((x) => x.trend === 'תקוע').map((x) => x.exercise);
+  const seen = [], todo = [];
+  let verdict, title, rec = null;
+  const goodLog = logged.length >= Math.ceil(every * 0.6), overEat = avgK != null && avgK > t.kcal_max * 1.07;
+  if (cur.length < 2 || base == null) {
+    verdict = 'need_data'; title = 'עוד אין מספיק שקילות כדי לקבוע מגמה';
+    todo.push(`להישקל לפחות ${every === 7 ? '3' : '5'} בקרים עד הצ'ק-אין הבא — כך יהיה ממוצע אמין`);
+  } else if (!goodLog || overEat) {
+    verdict = 'adherence'; title = !goodLog ? 'קודם תיעוד — ואז מחליטים' : 'הממוצע היה מעל היעד — לא משנים יעד עכשיו';
+    todo.push(!goodLog ? `לתעד לפחות ${Math.ceil(every * 0.7)} מתוך ${every} ימים — בלי זה אי אפשר לדעת אם היעד מתאים` : `להתקרב ליעד ${t.kcal_min}–${t.kcal_max} ברוב הימים, ואז לבדוק שוב`);
+  } else if (pct > 1.2) {
+    verdict = 'too_fast'; title = 'יורדים מהר מהמומלץ';
+    rec = { delta: 150, why: 'קצב מעל ~1.2% ממשקל הגוף בשבוע מגדיל סיכון לאבד שריר וכוח. תוספת קטנה תאט מעט ותשמור על הביצועים.' };
+  } else if (pct >= 0.4) {
+    verdict = 'on_track'; title = 'מתקדמים נכון — ממשיכים בדיוק ככה';
+  } else {
+    const prevSlow = prevCk && ['slow', 'stalled'].includes(prevCk.verdict);
+    verdict = pct >= 0.1 ? 'slow' : 'stalled'; title = verdict === 'slow' ? 'יורדים, אבל לאט' : 'המשקל לא ירד בתקופה הזו';
+    if (prevSlow || every === 14) rec = { delta: -150, why: `${prevSlow ? "זו התקופה השנייה ברצף" : 'שבועיים'} בלי ירידה משמעותית, עם תיעוד טוב — הורדה קטנה של 150 קק"ל תחזיר את הקצב בלי להעמיס.` };
+    else todo.push('לא משנים עדיין: תקופה אחת יכולה להיות נוזלים או מלח. אם גם בצ\'ק-אין הבא אין ירידה — נוריד 150 קק"ל');
+  }
+  if (rec) {
+    const floor = bmr(p, wAvg || 100);
+    let kmin = t.kcal_min + rec.delta, kmax = t.kcal_max + rec.delta;
+    if (kmin < floor) { rec.floor = floor; kmin = floor; kmax = Math.max(floor + 50, kmax); }
+    if (kmin === t.kcal_min) rec = null;
+    else { const d = kmin - t.kcal_min; rec.targets = { kcal_min: kmin, kcal_max: kmax, protein: t.protein, carbs: Math.max(80, Math.round(t.carbs + d * 0.7 / 4)), fat: Math.max(40, Math.round(t.fat + d * 0.3 / 9)) }; }
+  }
+  if (wAvg != null) seen.push(`ממוצע משקל ${wAvg} ק"ג (${cur.length} שקילות)${change != null ? ` · ${change > 0 ? '+' : ''}${change} ק"ג מול ${baseLabel}` : ''}${pct != null ? ` · ${pct >= 0 ? 'ירידה' : 'עלייה'} של ${Math.abs(r1(pct))}% בשבוע` : ''}`);
+  seen.push(logged.length ? `תזונה: תועדו ${logged.length}/${every} ימים · ממוצע ${avgK} קק"ל, ${avgP} ג' חלבון · ${inRange} ימים בטווח היעד` : 'תזונה: לא תועדו ארוחות בתקופה');
+  seen.push(`אימונים: ${wDays} מתוך ${wGoal}${rated.length ? ` · דירוג ממוצע ${r1(mean(rated))}/5` : ''}${up.length ? ` · משתפר ב: ${up.slice(0, 3).join(', ')}` : ''}`);
+  if (avgP != null && avgP < t.protein * 0.85) todo.push(`חלבון: ממוצע ${avgP} ג' מול יעד ${t.protein} — להוסיף מקור חלבון לארוחה אחת ביום`);
+  if (wDays < wGoal) todo.push(`אימונים: ${wDays}/${wGoal} — לקבוע מראש את ימי האימון לתקופה הבאה`);
+  if (stuck.length) todo.push(`תקוע ב-${stuck.slice(0, 2).join(', ')}: להוסיף חזרה אחת לפני שמעלים משקל`);
+  if (feel.energy === 1 && verdict !== 'too_fast') todo.push('דיווחת על אנרגיה נמוכה — לשים לב לשינה ולאכול פחמימות לפני האימון');
+  if (feel.hunger === 3 && rec?.delta < 0) todo.push('דיווחת על רעב גבוה — את ההורדה כדאי לקחת מחטיפים, ולהשאיר חלבון וירקות בנפח גדול');
+  if (verdict === 'on_track') todo.unshift('להמשיך עם אותם יעדים — הם עובדים');
+  const ms = dayMeta(day, p, false);
+  if (ms.measure_due) todo.push('הגיע הזמן גם למדידת היקפים (מסך "התקדמות" ← מדידות)');
+  return { day, from, every, verdict, title, weight_avg: wAvg, weighins: cur.length, base, base_label: baseLabel, change, per_week: perWeek != null ? r1(perWeek) : null, pct: pct != null ? r1(pct) : null,
+    logged_days: logged.length, avg_kcal: avgK, avg_protein: avgP, in_range: inRange, workouts: wDays, workouts_goal: wGoal, avg_rating: rated.length ? r1(mean(rated)) : null,
+    improving: up.slice(0, 5), stuck: stuck.slice(0, 5), seen, todo: todo.slice(0, 4), rec, targets_before: { ...t }, feel: { energy: feel.energy || null, hunger: feel.hunger || null },
+    target_rate: 'יעד בריא לירידה: בערך 0.4%–1.2% ממשקל הגוף בשבוע', engine: 'rules' };
+}
+function addCheckin(b) {
+  if (b.weight != null && b.weight !== '') addWeighin({ kg: b.weight, day: today(), note: "צ'ק-אין" });
+  const feel = { energy: b.energy ? Math.max(1, Math.min(3, +b.energy)) : null, hunger: b.hunger ? Math.max(1, Math.min(3, +b.hunger)) : null };
+  const r = checkinReport(feel);
+  D.checkins = (D.checkins || []).filter((c) => c.day !== r.day);
+  const c = { id: nid(), ...r, note: String(b.note || '').slice(0, 300) || null, applied: false, created_at: now() };
+  D.checkins.push(c);
+  return clone(c);
+}
+function applyCheckin(id) {
+  const c = (D.checkins || []).find((x) => x.id === id);
+  if (!c) throw new HttpError(404, "הצ'ק-אין לא נמצא");
+  if (!c.rec?.targets) throw new HttpError(422, 'אין המלצה לשינוי יעד');
+  if (c.applied) return clone(c);
+  saveProfile({ targets: c.rec.targets });
+  c.applied = true; c.applied_at = now();
+  return clone(c);
+}
+
 // ================================================================ תוכניות אימון (תבניות)
 function saveTemplate(b, id = null) {
   const name = String(b.name || '').trim().slice(0, 60);
@@ -525,6 +659,8 @@ function nextAction(d, p) {
   const t = d.targets, got = d.intake, isToday = d.day === today(), hour = new Date().getHours();
   const out = [];
   if (!isToday) return out;
+  const ck = checkinDue();
+  if (ck.due) out.push({ k: 'checkin', t: `צ'ק-אין ${ck.every === 14 ? 'דו-שבועי' : 'שבועי'}`, s: 'שקילה + 30 שניות — ונדע אם מתקדמים נכון ואם צריך לשנות משהו' });
   if (!got.kcal) out.push({ k: 'meal', t: hour < 11 ? 'לרשום ארוחת בוקר' : 'לרשום את הארוחה הראשונה של היום', s: 'כותבים מה אכלת ובכמה גרם — המערכת מחשבת' });
   if (d.planned && !d.trained) out.push({ k: 'train', t: 'יום אימון — להתחיל את האימון', s: (D.templates[0] ? 'אפשר להתחיל מתוכנית שמורה' : 'מצב אימון חי עם טיימר מנוחה') });
   const pl = Math.round(t.protein - got.protein);
@@ -560,7 +696,7 @@ function daySummaryFull(day = today()) { const d = _daySummary(day); d.next = ne
 function weekSummary(end = today()) {
   const days = Array.from({ length: 7 }, (_, i) => addDays(end, i - 6));
   const per = days.map((d) => ({ day: d, ...intake(d) })), logged = per.filter((x) => x.kcal);
-  const nW = D.workouts.filter((w) => w.day >= days[0] && w.day <= days[6]).length;
+  const nW = new Set(D.workouts.filter((w) => w.day >= days[0] && w.day <= days[6]).map((w) => w.day)).size;
   const steps = days.map((d) => activity(d).steps).filter(Boolean);
   const ms = measures().filter((m) => m.weight);
   const prog = exerciseProgress().filter((x) => x.trend === 'משתפר');
@@ -620,7 +756,7 @@ function historyOf(day) {
 }
 function exportAll() {
   return { app: 'MY FIT', format: 1, exported_at: new Date().toISOString().slice(0, 19), profile: profile(), meals: D.meals.map((m) => meal(m.id)),
-    workouts: workoutsOf(null, 100000), measures: measures(true), activity: clone(D.activity), foods: clone(D.foods), coach: clone(D.chat), weighins: clone(D.weighins), templates: clone(D.templates) };
+    workouts: workoutsOf(null, 100000), measures: measures(true), activity: clone(D.activity), foods: clone(D.foods), coach: clone(D.chat), weighins: clone(D.weighins), templates: clone(D.templates), checkins: clone(D.checkins || []), exmeta: clone(D.exmeta || {}) };
 }
 // שחזור מגיבוי: מחליף את כל הנתונים במכשיר (אחרי אישור בממשק)
 function importAll(b) {
@@ -633,12 +769,14 @@ function importAll(b) {
     D.meals.push({ id: mid, day: m.day, time: m.time, slot: m.slot, note: m.note, created_at: m.created_at || now() });
     for (const i of m.items || []) D.items.push({ ...i, id: nid(), meal_id: mid, per100: i.per100 || JSON.parse(i.per100_json || '{}') });
   }
-  for (const w of b.workouts || []) D.workouts.push({ id: nid(), day: w.day, start: w.start, end: w.end, title: w.title, groups: w.groups || [], notes: w.notes, sets: cleanSets(w.sets), created_at: w.created_at || now() });
+  for (const w of b.workouts || []) D.workouts.push({ id: nid(), day: w.day, start: w.start, end: w.end, title: w.title, groups: w.groups || [], notes: w.notes, sets: cleanSets(w.sets), rating: rating(w.rating), created_at: w.created_at || now() });
   for (const m of b.measures || []) { const { id, day, ...data } = m; D.measures.push({ id: nid(), day, data, created_at: now() }); }
   for (const a of b.activity || []) D.activity.push({ ...a, id: nid(), meta: a.meta || (a.meta_json ? JSON.parse(a.meta_json) : {}) });
   for (const c of b.coach || []) D.chat.push({ ...c, id: nid() });
   for (const w of b.weighins || []) D.weighins.push({ ...w, id: nid() });
   for (const t of b.templates || []) D.templates.push({ ...t, id: nid() });
+  for (const c of b.checkins || []) D.checkins.push({ ...c, id: nid() });
+  D.exmeta = b.exmeta || {};
   profile();
   return { ok: true, meals: D.meals.length, workouts: D.workouts.length, measures: D.measures.length };
 }
@@ -684,6 +822,15 @@ function rulesAnswer(q) {
     parts.push(d.trained ? 'אימון בוצע' : d.planned ? 'יום אימון — עוד לא התאמנת' : 'יום מנוחה');
     if (e.tdee) parts.push(`${e.balance < 0 ? 'גירעון' : 'עודף'} משוער של כ-${fmt(Math.abs(e.balance))} קק"ל`);
     return { answer: parts.join(' · ') + '.', used: ['יומן היום', 'ימי אימון', 'הערכת הוצאה'] };
+  }
+  if (has('להוריד קלוריות', 'להעלות קלוריות', 'לשנות קלוריות', 'לשנות יעד', 'צריך להוריד', 'מתקדם נכון', 'קצב הירידה', "צ'ק-אין", 'צק אין')) {
+    const r = checkinReport();
+    const recTxt = r.rec?.targets ? ` לפי הכללים: ${r.rec.delta < 0 ? 'להוריד' : 'להעלות'} ל-${r.rec.targets.kcal_min}–${r.rec.targets.kcal_max} קק"ל — ${r.rec.why} את השינוי מאשרים בצ'ק-אין (מסך התקדמות ← משקל).` : ' אין המלצה לשנות יעד כרגע.';
+    return { answer: `${r.title}. ${r.seen[0] || ''}${recTxt}${r.todo.length ? ' ' + r.todo[0] + '.' : ''}`, used: ["צ'ק-אין", 'שקילות', 'יומן תזונה'] };
+  }
+  if (has('השלמתי', 'כמה אימונים', 'אימונים השבוע', 'יעד השבועי', 'היעד השבועי')) {
+    const tw = trainWeek();
+    return { answer: tw.done >= tw.goal ? `השבוע השלמת ${tw.done} אימונים מתוך ${tw.goal} — היעד הושלם 👏${tw.streak > 1 ? ` (${tw.streak} שבועות ברצף)` : ''}.` : `השבוע: ${tw.done} מתוך ${tw.goal} אימונים. נשארו ${tw.left} ב-${tw.left_days} הימים שנשארו בשבוע.${tw.avg_rating_4w ? ` הדירוג הממוצע שלך בחודש האחרון: ${tw.avg_rating_4w}/5.` : ''}`, used: ['שבוע אימונים', 'דירוג אימונים'] };
   }
   if (has('כדאי להתאמן', 'להתאמן היום', 'מתאים להתאמן', 'לנוח היום', 'אמור להתאמן', 'יום מנוחה', 'יום אימון')) return trainAdvice(d);
   if (has('משקל', 'יורד', 'ירדתי', 'עליתי', 'שקילה')) return weightAnswer(has('למה', 'לא משתנה', 'תקוע', 'לא יורד'));
@@ -741,7 +888,9 @@ function coachContext() {
     weight: w.has ? { start: w.start, latest: w.latest, total_change: w.total, avg_7d: w.avg7, prev_7d: w.prev7, week_change: w.week_change, month_change: w.month_change, trend_kg_per_week: w.rate_week, trend: w.trend, recent: w.entries.slice(0, 10).map((e) => `${e.day} ${e.kg}`) } : 'אין שקילות',
     measures: measures().slice(-3).map(({ photo, ...m }) => m), week: (({ days, ...x }) => x)(weekSummary()),
     exercises: exerciseProgress().slice(0, 10).map((x) => ({ exercise: x.exercise, sessions: x.sessions, trend: x.trend, best: x.pr, last: x.series.at(-1) })),
-    recent_workouts: workoutsOf(null, 6).map((x) => ({ day: x.day, title: x.title, sets: x.sets.slice(0, 15).map((s) => `${s.exercise} ${s.weight ?? '-'}×${s.reps ?? '-'}`) })),
+    train_week: (({ days, ratings, ...x }) => x)(trainWeek()), checkin: (({ seen, todo, title, verdict, rec, pct, weight_avg }) => ({ title, verdict, pct_per_week: pct, weight_avg, seen, todo, rec }))(checkinReport()),
+    machines: Object.entries(D.exmeta || {}).map(([k, v]) => `${k}: ${v.setting || ''}`),
+    recent_workouts: workoutsOf(null, 6).map((x) => ({ day: x.day, title: x.title, rating: x.rating ? RATING[x.rating] : null, sets: x.sets.slice(0, 15).map((s) => `${s.exercise} ${s.weight ?? '-'}×${s.reps ?? '-'}`) })),
     frequent_foods: D.foods.slice().sort((a, b) => b.uses - a.uses).slice(0, 10).map((f) => `${f.name}: ${f.per100.kcal} קק"ל, ${f.per100.protein}ג' חלבון ל-100ג'`) };
 }
 const COACH_SYS = 'אתה המאמן האישי באפליקציית MY FIT. מדבר עברית טבעית, חמה וקצרה (2–6 משפטים), כמו מאמן שמכיר את המתאמן — לא כמו רובוט שמקריא נתונים. ' +
@@ -843,6 +992,13 @@ export async function handle(url, { method = 'GET', body } = {}) {
       case 'PUT templates/:id': return saveTemplate(body || {}, id);
       case 'DELETE templates/:id': D.templates = D.templates.filter((x) => x.id !== id); return { ok: true };
       case 'GET week': return weekSummary();
+      case 'GET trainweek': return trainWeek();
+      case 'GET checkin/status': return checkinDue();
+      case 'GET checkin': return { status: checkinDue(), preview: checkinReport(), history: (D.checkins || []).slice().sort((a, b) => b.day.localeCompare(a.day)).slice(0, 30).map(clone) };
+      case 'POST checkin': return addCheckin(body || {});
+      case 'POST checkin/:id/apply': return applyCheckin(id);
+      case 'DELETE checkin/:id': D.checkins = (D.checkins || []).filter((x) => x.id !== id); return { ok: true };
+      case 'PUT exmeta': return saveExMeta(body || {});
       case 'GET period': return periodSummary();
       case 'GET history': return historyOf(q.get('day') || today());
       case 'GET days': return { days: [...new Set([...D.meals, ...D.workouts, ...D.measures, ...D.weighins].map((x) => x.day))].sort().reverse().slice(0, 400) };
@@ -869,7 +1025,7 @@ export async function handle(url, { method = 'GET', body } = {}) {
       case 'PATCH items/:id': updateItem(id, body.grams, body.name); return { ok: true };
       case 'DELETE items/:id': deleteItem(id); return { ok: true };
       case 'DELETE meals/:id': deleteMeal(id); return { ok: true };
-      case 'GET workouts': return { workouts: workoutsOf(null, 60), exercises: [...new Set(D.workouts.flatMap((w) => w.sets.map((s) => s.exercise)))].sort(), last: lastPerformance(+q.get('exclude') || null) };
+      case 'GET workouts': return { workouts: workoutsOf(null, 60), exercises: [...new Set(D.workouts.flatMap((w) => w.sets.map((s) => s.exercise)))].sort(), last: lastPerformance(+q.get('exclude') || null), meta: clone(D.exmeta || {}) };
       case 'POST workouts': return addWorkout(body || {});
       case 'PUT workouts/:id': return updateWorkout(id, body || {});
       case 'DELETE workouts/:id': D.workouts = D.workouts.filter((w) => w.id !== id); return { ok: true };
