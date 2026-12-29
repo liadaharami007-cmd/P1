@@ -17,7 +17,7 @@ const shortDate = (d) => d.slice(5).split('-').reverse().join('.');
 const hm = (t = new Date()) => `${pad(t.getHours())}:${pad(t.getMinutes())}`;
 const localISO = (t) => `${isoOf(t)}T${hm(t)}`;
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const S = { me: null, day: todayISO(), draft: null, coachBusy: false };
+const S = { me: null, day: todayISO(), opened: todayISO(), draft: null, coachBusy: false };
 const STATE_HE = { cooked: 'מבושל', roasted: 'צלוי / אפוי', fried: 'מטוגן', raw: 'יבש / לא מבושל' };
 const SLOT_HE = { breakfast: 'בוקר', lunch: 'צהריים', dinner: 'ערב', snack: 'נשנוש' };
 const WD = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
@@ -337,7 +337,7 @@ function renderAdd(mode) {
   const b = $('#addBody');
   if (mode === 'text') {
     b.innerHTML = `<form id="txtF"><textarea class="inp" name="text" rows="2" placeholder="למשל: 250 גרם אורז בסמטי מבושל ו-200 גרם חזה עוף צלוי" required></textarea>
-      <button class="btn pri wide" style="margin-top:10px">${ic('spark')}חשב ערכים</button></form><p class="mt">כל מזון מחושב בנפרד לפי ערכי USDA ל-100 גרם, ומוצג לך לפני שמירה. אם חסר פרט (כמות / מבושל או יבש) — אשאל.</p>`;
+      <button class="btn pri wide" style="margin-top:10px">${ic('spark')}חשב ערכים</button></form><p class="mt">אפשר לכתוב חופשי: "2 ביצים וחצי פיתה", "כוס חלב", "קופסת טונה". הערכים מוצגים לבדיקה לפני שמירה.</p>`;
     $('#txtF').onsubmit = async (e) => {
       e.preventDefault(); const btn = $('button', e.target); btn.disabled = true; btn.innerHTML = '<span class="spin"></span>מחפש ערכים…';
       try { const r = await api('/api/fit/parse', { method: 'POST', body: { text: new FormData(e.target).get('text') } }); S.draft = r.items.map((it) => ({ ...it, pick: it.options.length ? 0 : -1 })); render(); } catch { btn.disabled = false; btn.innerHTML = `${ic('spark')}חשב ערכים`; }
@@ -975,5 +975,22 @@ async function boot() {
   setTimeout(() => $('#splash').classList.add('out'), 150);
   if (live.get() && !location.hash.startsWith('#/train')) toast('יש אימון פעיל — לחצו על "אימונים" כדי להמשיך');
 }
+// חזרה לאפליקציה (מהרקע): מושכים את הגרסה העדכנית מהענן. אם השתנה משהו — מציירים מחדש (לא באמצע הקלדה או חלון פתוח)
+async function resync() {
+  if (document.visibilityState !== 'visible' || !_local || !S.me) return;
+  // עבר חצות מאז שהאפליקציה נפתחה (נשארה פתוחה ברקע): עוברים ליום החדש
+  let newDay = false;
+  if (S.opened !== todayISO()) { if (S.day === S.opened) S.day = todayISO(); S.opened = todayISO(); newDay = true; }
+  try {
+    const changed = await _local.refresh();
+    if (!changed && !newDay) return;
+    S.me = await api('/api/fit/me');
+    const busy = document.querySelector('.sheet') || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
+    if (!busy) { await render(); if (changed) toast('עודכן לנתונים האחרונים'); }
+  } catch { /* */ }
+}
+document.addEventListener('visibilitychange', resync);
+setInterval(() => { if (S.opened !== todayISO()) resync(); }, 60000);
+window.addEventListener('pageshow', (e) => { if (e.persisted) resync(); });
 if ('serviceWorker' in navigator && !window.claude) navigator.serviceWorker.register('./sw.js').catch(() => {});
 boot();

@@ -28,6 +28,7 @@ export async function load() {
       const snap = await withTimeout(C.col.get(), 15000);
       if (snap && !(snap.empty && snap.metadata?.fromCache)) {
         const docs = {};
+        C.last = new Map();
         for (const d of snap.docs) { const v = d.data(); docs[d.id] = v; C.last.set(d.id, JSON.stringify(v)); }
         return { ok: true, docs };
       }
@@ -70,6 +71,7 @@ export function join(docs, blank) {
 }
 
 let chain = Promise.resolve(), status = { ok: true, error: null, at: null };
+export const idle = () => chain;
 export const cloudStatus = () => ({ connected: !!C, ...status });
 
 // שמירה: רק מסמכים שהשתנו, אחד אחרי השני. מסמך חודש שהתרוקן נמחק.

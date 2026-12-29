@@ -160,13 +160,29 @@ function dayEnergy({ prof, weight, intakeKcal, steps, activeKcal, workouts }) {
 const e1rm = (w, r) => (w && r ? r1(w * (1 + r / 30)) : null);
 
 // ================================================================ תזונה (זהה לשרת: app/fit/nutrition.py)
+// מנות מורכבות שאין להן ערך ב-USDA: הערכה שקופה ממרכיבי הטבלה (לא ערך שהומצא). המרכיבים מוצגים למשתמש כמקור.
+const RECIPES = [
+  { he: ['שקשוקה'], serving: 'מנה (2 ביצים)', parts: [['ביצים', null, 100], ['רוטב עגבניות', null, 150], ['בצל', null, 30], ['פלפל', null, 30], ['שמן זית', null, 7]] },
+  { he: ['סלט ירקות', 'סלט ישראלי', 'סלט קצוץ'], serving: 'קערה עם חצי כף שמן', parts: [['עגבנייה', null, 120], ['מלפפון', null, 100], ['בצל', null, 15], ['שמן זית', null, 7]] },
+  { he: ['סלט ירקות בלי שמן', 'סלט בלי שמן'], serving: 'קערה', parts: [['עגבנייה', null, 120], ['מלפפון', null, 100], ['בצל', null, 15]] },
+  { he: ['פסטה ברוטב עגבניות', 'פסטה עם רוטב עגבניות', 'פסטה ברוטב'], serving: 'צלחת', parts: [['פסטה', 'cooked', 200], ['רוטב עגבניות', null, 100], ['שמן זית', null, 5]] },
+  { he: ['שווארמה בפיתה', 'שווארמה', 'שוארמה'], serving: 'פיתה עם 150 ג\' פרגית, טחינה וסלט', parts: [['פרגית', 'roasted', 150], ['פיתה', null, 60], ['טחינה', null, 15], ['עגבנייה', null, 30], ['מלפפון', null, 30], ['שמן זית', null, 5]] },
+];
+for (const rc of RECIPES) {
+  const rows = rc.parts.map(([k, st, g]) => [FOODDB.find((r) => r.he[0] === k && (st ? r.state === st : true)), g]);
+  if (rows.some(([r]) => !r)) continue;
+  const tot = rows.reduce((a, [, g]) => a + g, 0), p = {};
+  for (const m of ['kcal', 'protein', 'carbs', 'fat']) p[m] = Math.round(rows.reduce((a, [r, g]) => a + r.p[m] * g, 0) / tot * 10) / 10;
+  FOODDB.push({ he: rc.he, state: null, en: rc.serving, p, recipe: rc.parts.map(([k, , g]) => `${k} ${g}ג'`).join(' · '), serving_g: tot });
+}
+
 // קבוצות מזון מהטבלה המובנית: שם בעברית → שורות (לפי מצב הכנה)
 const GROUPS = (() => {
   const g = new Map();
   for (const r of FOODDB) { const k = r.he[0]; if (!g.has(k)) g.set(k, { key: k, names: new Set(), rows: [] }); const x = g.get(k); r.he.forEach((n) => x.names.add(n)); x.rows.push(r); }
   return [...g.values()].map((x) => ({ ...x, names: [...x.names], needs: x.rows.length > 1 && x.rows.every((r) => r.state) }));
 })();
-const dbOpt = (r) => ({ name: r.he[0] + (r.state ? ' · ' + STATE_HE[r.state] : ''), name_en: r.en, per100: r.p, source: r.off ? `תווית יצרן · ${r.en}` : 'USDA FoodData Central', source_ref: r.off ? `off:${r.off}` : `fdc:${r.fdc}`, state: r.state, builtin: true });
+const dbOpt = (r) => ({ name: r.he[0] + (r.state ? ' · ' + STATE_HE[r.state] : ''), name_en: r.en, per100: r.p, source: r.recipe ? `הערכה ממתכון (${r.en}): ${r.recipe} — ערכי USDA` : r.off ? `תווית יצרן · ${r.en}` : 'USDA FoodData Central', source_ref: r.recipe ? `recipe:${r.he[0]}` : r.off ? `off:${r.off}` : `fdc:${r.fdc}`, state: r.state, builtin: true });
 const STATES = {
   cooked: ['מבושל', 'מבושלת', 'מבושלים', 'מבושלות', 'מבושלה', 'שלוק', 'שלוקה', 'במים', 'מאודה', 'מאודים', 'באדים', 'בסיר'],
   roasted: ['צלוי', 'צלויה', 'צלויים', 'על האש', 'בגריל', 'גריל', 'אפוי', 'אפויה', 'אפויים', 'בתנור', 'בפלנצ\'ה', 'במחבת בלי שמן', 'בלי שמן', 'באייר פרייר', 'בסיר אוויר'],
@@ -177,9 +193,11 @@ const STATE_EN = { cooked: 'cooked boiled', roasted: 'roasted', fried: 'fried', 
 const STATE_HE = { cooked: 'מבושל', roasted: 'צלוי / אפוי', fried: 'מטוגן', raw: 'יבש / לא מבושל' };
 const UNITS = { 'גרם': 1, 'גר': 1, "ג'": 1, 'ג': 1, g: 1, gr: 1, 'קילו': 1000, 'ק"ג': 1000, 'קג': 1000, 'מ"ל': 1, 'מל': 1 };
 // יחידות בלי משקל: גודל ממוצע לפי USDA (ביצה גדולה 50ג', פרוסת לחם ~30ג'...). מוצג למשתמש ואפשר לתקן.
-const PIECES = [['כפית', 5], ['כפיות', 5], ['כפות', 15], ['כף', 15], ['ביצ', 50], ['פרוס', 30], ['פיתה', 60], ['פיתות', 60], ['בננ', 118], ['תפוח אדמה', 173], ['תפוחי אדמה', 173], ['תפוח', 182], ['תפוז', 131], ['קלמנטינ', 88], ['מנדרינ', 88], ['אגס', 178], ['אפרסק', 150], ['קיווי', 69], ['שזיף', 66], ['אפרסמון', 168], ['תמר', 24], ['לחמניי', 60], ['לחמניה', 60], ['בייגל', 105], ['קרואסון', 57], ['פריכי', 9], ['טורטי', 49]];
+const PIECES = [['קופסת טונה', 112], ['קופסאות טונה', 112], ['כוסות', 240], ['כוס', 240], ['סקופים', 30], ['סקופ', 30], ['משולשי', 107], ['משולש', 107], ['קוביות', 5], ['קוביי', 5], ['כפית', 5], ['כפיות', 5], ['כפות', 15], ['כף', 15], ['ביצ', 50], ['פרוס', 30], ['פיתה', 60], ['פיתות', 60], ['בננ', 118], ['תפוח אדמה', 173], ['תפוחי אדמה', 173], ['תפוח', 182], ['תפוז', 131], ['קלמנטינ', 88], ['מנדרינ', 88], ['אגס', 178], ['אפרסק', 150], ['קיווי', 69], ['שזיף', 66], ['אפרסמון', 168], ['תמר', 24], ['לחמניי', 60], ['לחמניה', 60], ['בייגל', 105], ['קרואסון', 57], ['פריכי', 9], ['טורטי', 49], ['חביתה', 61, 1], ['מלפפון', 100, 1], ['מלפפונים', 100, 1], ['עגבני', 123, 1], ['אבוקדו', 136, 1], ['שקשוק', 317, 1], ['סלט ירקות', 242, 1], ['סלט ישראלי', 242, 1], ['סלט קצוץ', 242, 1], ['שווארמה', 290, 1], ['שוארמה', 290, 1], ['פסטה ברוטב', 305, 1], ['פסטה עם רוטב', 305, 1]];
+// [מילה, גרם, 1=רק כשהמזון מתחיל במילה הזו ("עגבנייה" כן, "פסטה ברוטב עגבניות" לא)]
+const pieceIn = (t) => PIECES.find(([w, , st]) => (st ? t.trim().startsWith(w) : t.includes(w)));
 const NUMW = [['חצי', 0.5], ['רבע', 0.25], ['אחד', 1], ['אחת', 1], ['שני', 2], ['שתי', 2], ['שניים', 2], ['שתיים', 2], ['שלוש', 3], ['שלושה', 3], ['ארבע', 4], ['ארבעה', 4], ['חמש', 5], ['חמישה', 5]];
-const piece0 = (t) => PIECES.find(([w]) => t.includes(w));
+const piece0 = (t) => pieceIn(t);
 const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 function stateOf(text) {
   const order = Object.entries(STATES).sort((a, b) => Math.max(...b[1].map((w) => w.length)) - Math.max(...a[1].map((w) => w.length)));
@@ -220,17 +238,20 @@ function parse(text) {
   return parts.map((p0) => {
     let p = p0;
     for (const [w, n] of NUMW) if (p.startsWith(w + ' ')) { p = n + ' ' + p.slice(w.length + 1); break; }
-    if (!/^\d/.test(p) && PIECES.some(([w]) => p.includes(w))) p = '1 ' + p; // "בננה" = בננה אחת
-    const m = p.match(new RegExp(`^(\\d+(?:[.,]\\d+)?)\\s*(${unitRe})?\\s*(.*)$`));
-    let grams = null, rest = p; const ask = [];
+    const om = p.match(/^(?:\d+\s+)?חביתה\s+(?:מ-?|עם\s+)?(\d+|\S+)\s+ביצים/);
+    if (om) { const n = /^\d+$/.test(om[1]) ? +om[1] : (NUMW.find(([w]) => om[1].replace(/^מ/, '') === w)?.[1] || 2); p = `${n * 61} גרם חביתה`; }
+    if (!/^\d/.test(p) && pieceIn(p)) p = '1 ' + p; // "בננה" = בננה אחת
+    const m = p.match(new RegExp(`^(\\d+(?:[.,]\\d+)?)\\s*(?:(${unitRe})(?=\\s|$))?\\s*(.*)$`));
+    let grams = null, rest = p, pieceNote = null; const ask = [];
     if (m) {
       const qty = parseFloat(m[1].replace(',', '.')); rest = m[3].trim();
-      const piece = PIECES.find(([w]) => rest.includes(w));
+      const piece = pieceIn(rest);
       if (m[2]) grams = qty * UNITS[m[2]];
-      else if (piece) grams = qty * piece[1];
+      else if (piece) { grams = qty * piece[1]; const pw = rest.split(/\s+/).find((w) => w.includes(piece[0])) || piece[0]; pieceNote = `${qty === 1 ? '' : qty + ' × '}${pw} ≈ ${piece[1]} ג' ליחידה (ממוצע) — אפשר לתקן לפי משקל`; }
       else ask.push(`כמה גרם זה ${qty} ${rest}? (אפשר לשקול או לבדוק על האריזה)`);
     } else ask.push('מה הכמות בגרמים?');
     const spoon = /^(כפות|כפיות|כפית|כף)\s/.test(rest.trim());
+    rest = rest.replace(/^(קופסת|קופסאות|כוסות|כוס|סקופים|סקופ|משולשי|משולש|קוביות|קוביית|פרוסות|פרוסה)\s+(של\s+)?/, '');
     rest = rest.replace(/^(של|גרם)\s+/, '').replace(/^(כפות|כפיות|כפית|כף)\s+(של\s+)?/, '').trim() || rest;
     const [he, key, needs] = foodOf(rest);
     let state = stateOf(rest), assumed = false;
@@ -243,6 +264,7 @@ function parse(text) {
       state = alt;
     } else if (g && state && !g.rows.some((r) => r.state)) state = null; // "בננה מבושלת" / "טונה בשמן" — אין מצבים, לא רלוונטי
     if (he) { const extra = rest.replace(he, ' ').split(/\s+/).filter((w) => w.length >= 3 && !Object.values(STATES).flat().includes(w) && !['של', 'עם', 'בלי', 'קצת'].includes(w)); if (extra.length) notes.push(`זיהיתי "${he}" — אם התכוונת למשהו אחר ("${extra.join(' ')}"), בחר מקור אחר או "מהתווית"`); }
+    if (pieceNote && !spoon) notes.push(pieceNote);
     if (spoon && grams) notes.push(`כף ≈ 15 ג', כפית ≈ 5 ג' — אפשר לתקן לפי משקל`);
     return { text: p0, name: rest || p, match: he, query: g ? g.rows[0].en : null, key, grams, state, assumed, state_he: STATE_HE[state] || null, ask, notes };
   });
@@ -1071,6 +1093,25 @@ const storage = () => ({ cloud: CLOUD, note: cloudNote, ...(CLOUD ? cloud.cloudS
 
 let _init = null;
 export function init() { return (_init ||= _doInit()); }
+// סנכרון כשחוזרים לאפליקציה: אם בינתיים הוזנו נתונים במקום אחר (אייקון ב-Safari / אפליקציית Claude / מחשב) —
+// טוענים את הגרסה העדכנית מהענן לפני שממשיכים, כדי שעותק ישן לא ידרוס אותה.
+let _lastRefresh = 0;
+export async function refresh() {
+  if (!CLOUD || Date.now() - _lastRefresh < 4000) return false;
+  _lastRefresh = Date.now();
+  await _saving; await cloud.idle();
+  const before = JSON.stringify(cloud.split(D));
+  const r = await cloud.load();
+  if (!r.ok || !r.docs.core) return false;
+  const nd = cloud.join(r.docs, blank);
+  if (JSON.stringify(cloud.split(nd)) === before) return false;
+  const lp = new Map(D.measures.filter((m) => m.data?.photo && m.data.photo !== 'local').map((m) => [m.id, m.data.photo]));
+  for (const m of nd.measures) { if (m.data.photo === 'local') { if (lp.has(m.id)) m.data.photo = lp.get(m.id); else delete m.data.photo; } }
+  D = nd; profile();
+  const snap = JSON.parse(JSON.stringify(D));
+  _saving = _saving.then(async () => { try { const db = await idb(); await new Promise((res) => { const tx = db.transaction(ST, 'readwrite'); tx.objectStore(ST).put(snap, 'db'); tx.oncomplete = res; tx.onerror = res; }); } catch { /* */ } });
+  return true;
+}
 // בתוך Claude הדף רץ במסגרת; window.claude עשוי להופיע רגע אחרי הטעינה
 async function claudeReady() {
   if (window.claude?.use) return true;
