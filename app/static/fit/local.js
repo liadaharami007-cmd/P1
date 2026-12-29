@@ -56,7 +56,7 @@ const DEFAULT_PROFILE = {
   name: '', age: 18, sex: 'male', height_cm: 171,
   goals: ['ירידה הדרגתית באחוזי השומן', 'שמירה על מסת השריר', 'בניית שריר ושיפור כוח', 'שיפור הכושר והפעילות היומית', 'שגרה שאפשר להתמיד בה'],
   targets: { kcal_min: 2450, kcal_max: 2500, protein: 180, carbs: 260, fat: 80 },
-  workouts_per_week: 4, measure_every_days: 42, train_days: [0, 1, 3, 4], checkin_every: 7, checkin_wd: 5, weigh_days: [0, 3, 5], protein_mode: 'sources',
+  workouts_per_week: 4, measure_every_days: 42, train_days: [0, 1, 3, 4], checkin_every: 7, checkin_wd: 5, weigh_days: [0, 3, 5], protein_mode: 'sources', rest_cut: 250,
   source_priority: { workout: ['whoop', 'apple', 'manual'], steps: ['apple', 'whoop', 'manual'], active_kcal: ['apple', 'whoop', 'manual'], weight: ['manual', 'apple'] },
 };
 const INITIAL_MEASURE = { weight: 111.5, belly: 117, arm_r: 42, arm_l: 44, leg_r: 84, leg_l: 75 };
@@ -78,9 +78,10 @@ function saveProfile(data) {
   if (data.checkin_every != null) data = { ...data, checkin_every: +data.checkin_every === 14 ? 14 : 7 };
   if (data.checkin_wd != null) data = { ...data, checkin_wd: Math.max(0, Math.min(6, Math.round(+data.checkin_wd) || 0)) };
   if (data.weigh_days != null) { const wd = [...new Set((data.weigh_days || []).map(Number).filter((x) => Number.isInteger(x) && x >= 0 && x <= 6))].sort(); if (!wd.length) throw new HttpError(422, 'צריך לפחות יום שקילה אחד'); data = { ...data, weigh_days: wd }; }
+  if (data.rest_cut != null) { const c = Math.round(+data.rest_cut); if (!(c >= 0 && c <= 500)) throw new HttpError(422, 'הורדה ביום מנוחה: 0–500 קק"ל'); data = { ...data, rest_cut: c }; }
   if (data.protein_mode != null) data = { ...data, protein_mode: data.protein_mode === 'all' ? 'all' : 'sources' };
   if (data.workouts_goal != null) { const g = Math.round(+data.workouts_goal); if (!(g >= 1 && g <= 7)) throw new HttpError(422, 'יעד אימונים שבועי: 1–7'); data = { ...data, workouts_per_week: g }; }
-  for (const k of ['name', 'age', 'sex', 'height_cm', 'goals', 'targets', 'workouts_per_week', 'measure_every_days', 'source_priority', 'train_days', 'checkin_every', 'checkin_wd', 'weigh_days', 'protein_mode']) {
+  for (const k of ['name', 'age', 'sex', 'height_cm', 'goals', 'targets', 'workouts_per_week', 'measure_every_days', 'source_priority', 'train_days', 'checkin_every', 'checkin_wd', 'weigh_days', 'protein_mode', 'rest_cut']) {
     if (data[k] == null) continue;
     if (k === 'targets') {
       const t = {};
@@ -92,6 +93,18 @@ function saveProfile(data) {
   }
   D.profile = cur;
   return cur;
+}
+
+// ================================================================ יעד לפי סוג היום
+// היעד שבפרופיל = יעד יום אימון. ביום מנוחה: פחות rest_cut קק"ל (ברירת מחדל 250), כולן מפחמימות — חלבון ושומן נשארים.
+// יום שבו נרשם אימון נחשב יום אימון גם אם לא תוכנן. לא יורדים מתחת לחילוף החומרים הבסיסי.
+function isTrainDay(day, p = profile()) { return (p.train_days || []).includes(weekday(day)) || D.workouts.some((w) => w.day === day); }
+function targetsFor(day, p = profile()) {
+  const t = p.targets, cut = +p.rest_cut || 0;
+  if (!cut || isTrainDay(day, p)) return { ...t, type: 'training', cut: 0 };
+  const [w] = latestWeight(day), floor = bmr(p, w || 111.5);
+  const kmin = Math.max(floor, t.kcal_min - cut), real = t.kcal_min - kmin;
+  return { ...t, kcal_min: kmin, kcal_max: Math.max(kmin + 50, t.kcal_max - real), carbs: Math.max(60, Math.round(t.carbs - real / 4)), type: 'rest', cut: real };
 }
 
 // ================================================================ חישובים (זהה לשרת: app/fit/calc.py)
@@ -558,6 +571,7 @@ function trainWeek(day = today()) {
 function calOffer() {
   const p = profile(), t = p.targets;
   if (D.settings.cal_offer) return { show: false, answered: D.settings.cal_offer };
+  if (+p.rest_cut > 0) return { show: false, replaced_by: 'rest_cut' };
   const [w] = latestWeight(), floor = bmr(p, w || 111.5), delta = -150;
   const kmin = Math.max(floor, t.kcal_min + delta), kmax = Math.max(kmin + 50, t.kcal_max + delta), cut = t.kcal_min - kmin;
   if (cut <= 0) return { show: false };
@@ -577,8 +591,7 @@ function lastMeasureDay() { return D.measures.map((m) => m.day).sort().at(-1) ||
 function weighBoard(day = today()) {
   const p = profile(), wdays = p.weigh_days?.length ? p.weigh_days : [0, 3, 5], from = weekStart(day), pts = dailyWeights();
   const byDay = Object.fromEntries(pts.map((x) => [x.d, x.v]));
-  const tg = p.targets;
-  const days = Array.from({ length: 7 }, (_, i) => addDays(from, i)).map((d) => { const k = d <= day ? intake(d).kcal : 0; return { day: d, wd: weekday(d), planned: wdays.includes(weekday(d)), kg: byDay[d] ?? null, kcal: k, kcal_ok: k ? (k >= tg.kcal_min * 0.95 && k <= tg.kcal_max * 1.05) : null }; });
+  const days = Array.from({ length: 7 }, (_, i) => addDays(from, i)).map((d) => { const k = d <= day ? intake(d).kcal : 0; return { day: d, wd: weekday(d), planned: wdays.includes(weekday(d)), kg: byDay[d] ?? null, kcal: k, kcal_ok: k ? ((x) => k >= x.kcal_min * 0.95 && k <= x.kcal_max * 1.05)(targetsFor(d, p)) : null }; });
   const done = days.filter((x) => x.kg != null).length, goal = wdays.length;
   // טבלת שבועות: ממוצע, שינוי מול השבוע הקודם, קצב %, אימונים וקלוריות — 8 שבועות אחורה
   const weeks = [];
@@ -655,7 +668,7 @@ function checkinReport(feel = {}, day = today()) {
   const pct = perWeek != null && wAvg ? -perWeek / wAvg * 100 : null; // חיובי = ירידה
   const days = Array.from({ length: every }, (_, i) => addDays(from, i)), per = days.map((d) => ({ d, ...intake(d) })), logged = per.filter((x) => x.kcal);
   const avgK = logged.length ? Math.round(mean(logged.map((x) => x.kcal))) : null, avgP = logged.length ? Math.round(mean(logged.map((x) => x.protein))) : null;
-  const inRange = logged.filter((x) => x.kcal >= t.kcal_min * 0.93 && x.kcal <= t.kcal_max * 1.07).length;
+  const inRange = logged.filter((x) => { const y = targetsFor(x.d, p); return x.kcal >= y.kcal_min * 0.93 && x.kcal <= y.kcal_max * 1.07; }).length;
   const wDays = new Set(D.workouts.filter((w) => w.day >= from && w.day <= day).map((w) => w.day)).size, wGoal = Math.round((p.workouts_per_week || 4) * every / 7);
   const rated = D.workouts.filter((w) => w.day >= from && w.day <= day && w.rating).map((w) => w.rating);
   const prog = exerciseProgress(), up = prog.filter((x) => x.trend === 'משתפר').map((x) => x.exercise), stuck = prog.filter((x) => x.trend === 'תקוע').map((x) => x.exercise);
@@ -775,7 +788,8 @@ function sentence(got, t, trained) {
 }
 const WD = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
 const weekday = (day) => new Date(day + 'T12:00:00').getDay();
-const REST_DAY = 'ביום מנוחה השרירים מתאוששים ונבנים — זה חלק מהאימון, לא הפסקה ממנו. הגוף עדיין שורף אנרגיה (חילוף חומרים, תנועה, עיכול), ולכן היעד נשאר כמו ביום אימון: אוכלים רגיל, מגיעים לחלבון, ואין צורך "לחסוך" קלוריות.';
+const REST_DAY = 'ביום מנוחה השרירים מתאוששים ונבנים — זה חלק מהאימון, לא הפסקה ממנו. הגוף שורף קצת פחות, ולכן היעד מעט נמוך יותר (ההורדה רק מפחמימות). החלבון נשאר מלא — הוא מה שבונה את השריר בזמן המנוחה.';
+const restNote = (p = profile()) => (+p.rest_cut ? `${REST_DAY} אצלך: ${p.rest_cut} קק"ל פחות מיום אימון.` : 'ביום מנוחה השרירים מתאוששים ונבנים. כרגע היעד זהה ליום אימון (אפשר לשנות ב"פרופיל ויעדים").');
 function nextAction(d, p) {
   const t = d.targets, got = d.intake, isToday = d.day === today(), hour = new Date().getHours();
   const out = [];
@@ -793,12 +807,12 @@ function nextAction(d, p) {
   return out.slice(0, 3);
 }
 function daySummary(day = today()) {
-  const p = profile(), t = p.targets, got = intake(day);
+  const p = profile(), t = targetsFor(day, p), got = intake(day);
   const [w, wSrc] = latestWeight(day);
   const act = activity(day);
   const energy = dayEnergy({ prof: p, weight: w, intakeKcal: got.kcal, steps: act.steps?.value ?? null, activeKcal: act.active_kcal?.value ?? null, workouts: act.workouts });
   const trained = act.workouts.some((x) => !x.duplicate_of);
-  return { day, profile: { name: p.name, goals: p.goals }, targets: t, intake: got,
+  return { day, profile: { name: p.name, goals: p.goals }, targets: t, targets_train: p.targets, rest_cut: +p.rest_cut || 0, intake: got,
     remaining: { kcal_min: Math.round(t.kcal_min - got.kcal), kcal_max: Math.round(t.kcal_max - got.kcal), protein: r1(t.protein - got.protein), carbs: r1(t.carbs - got.carbs), fat: r1(t.fat - got.fat) },
     target_kcal: Math.round((t.kcal_min + t.kcal_max) / 2), weight: w, weight_source: wSrc, energy, activity: act, trained, meals: mealsOf(day), summary: sentence(got, t, trained),
     ...dayMeta(day, p, trained) };
@@ -808,7 +822,7 @@ function dayMeta(day, p, trained) {
   const ms = measures(), lastM = ms.filter((m) => ['belly', 'waist', 'chest', 'arm_r', 'arm_l', 'leg_r', 'leg_l'].some((k) => m[k] != null)).at(-1);
   const due = lastM ? addDays(lastM.day, p.measure_every_days || 42) : today();
   const wa = weightAnalysis();
-  return { weekday: WD[weekday(day)], planned, day_type: planned || trained ? 'training' : 'rest', rest_note: REST_DAY, measure_due: day === today() && due <= today(), measure_next: due,
+  return { weekday: WD[weekday(day)], planned, day_type: planned || trained ? 'training' : 'rest', rest_note: restNote(p), measure_due: day === today() && due <= today(), measure_next: due,
     weight_info: wa.has ? { avg7: wa.avg7, week_change: wa.week_change, total: wa.total, trend: wa.trend, last_entry_days: wa.last_entry_days, start: wa.start, latest: wa.latest } : null,
     next: [] };
 }
@@ -826,13 +840,13 @@ function weekSummary(end = today()) {
   if (logged.length && avg.protein != null && avg.protein < t.protein * 0.85) points.push(`ממוצע החלבון ${Math.round(avg.protein)} ג' — כדאי להוסיף מקור חלבון לארוחה אחת ביום`);
   if (nW < (p.workouts_per_week || 4)) points.push(nW ? `${nW} אימונים השבוע — אם מתאים, עוד אימון אחד יקרב ליעד השבועי` : 'השבוע עוד לא תועדו אימונים');
   const planned = days.filter((d) => (p.train_days || []).includes(weekday(d))).length;
-  const inRange = logged.filter((x) => x.kcal >= t.kcal_min * 0.95 && x.kcal <= t.kcal_max * 1.05).length;
+  const inRange = logged.filter((x) => { const y = targetsFor(x.day, p); return x.kcal >= y.kcal_min * 0.95 && x.kcal <= y.kcal_max * 1.05; }).length;
   const protOk = logged.filter((x) => x.protein >= t.protein * 0.9).length;
   const pts = dailyWeights(), wAvg = avgBetween(pts, days[0], days[6]), wPrev = avgBetween(pts, addDays(days[0], -7), addDays(days[0], -1));
   const stuck = exerciseProgress().filter((x) => x.trend === 'תקוע').map((x) => x.exercise);
   if (logged.length && logged.length < 5) points.push(`תועדו ${logged.length} ימים מתוך 7 — תיעוד של רוב הימים נותן תמונה מדויקת יותר`);
   if (logged.length >= 3 && avg.kcal > t.kcal_max * 1.05) points.push(`ממוצע הקלוריות ${Math.round(avg.kcal)} — מעל היעד; שווה לבדוק איזו ארוחה חוזרת ומעמיסה`);
-  if (logged.length >= 3 && avg.kcal < t.kcal_min * 0.85) points.push(`ממוצע הקלוריות ${Math.round(avg.kcal)} — נמוך מהיעד; אכילה נמוכה מדי מקשה לשמור על כוח ושריר`);
+  if (logged.length >= 3 && avg.kcal < targetsFor(addDays(end, 1), { ...p, train_days: [] }).kcal_min * 0.85) points.push(`ממוצע הקלוריות ${Math.round(avg.kcal)} — נמוך מהיעד; אכילה נמוכה מדי מקשה לשמור על כוח ושריר`);
   if (stuck.length) points.push(`תקוע ב-${stuck.slice(0, 2).join(', ')} — אפשר לנסות להוסיף חזרה אחת לפני שמעלים משקל`);
   return { from: days[0], to: days[6], days: per, logged_days: logged.length, avg, workouts: nW, planned_workouts: planned, kcal_in_range_days: inRange, protein_ok_days: protOk,
     weight_avg: wAvg != null ? r1(wAvg) : null, weight_prev_avg: wPrev != null ? r1(wPrev) : null, weight_change: wAvg != null && wPrev != null ? r1(wAvg - wPrev) : null, stuck: stuck.slice(0, 5), targets: t,
@@ -915,7 +929,7 @@ function trainAdvice(d) {
   const wk = D.workouts.filter((w) => w.day >= addDays(d.day, -6)).length;
   const days = (p.train_days || []).map((i) => WD[i]).join(', ');
   let a = d.trained ? 'כבר התאמנת היום 💪 — עכשיו התאוששות: חלבון, מים ושינה טובה.'
-    : d.planned ? `היום (${d.weekday}) הוא יום אימון לפי התוכנית שלך.` : `היום (${d.weekday}) יום מנוחה לפי התוכנית שלך. ${REST_DAY}`;
+    : d.planned ? `היום (${d.weekday}) הוא יום אימון לפי התוכנית שלך.` : `היום (${d.weekday}) יום מנוחה לפי התוכנית שלך. ${restNote(p)} היעד היום: ${targetsFor(d.day, p).kcal_min}–${targetsFor(d.day, p).kcal_max} קק"ל.`;
   if (!d.trained && recent.length) a += ` התאמנת ${recent.length === 1 ? 'פעם אחת' : recent.length + ' פעמים'} ביומיים האחרונים${recent.flatMap((w) => w.groups).length ? ' (' + [...new Set(recent.flatMap((w) => w.groups))].join(', ') + ')' : ''} — אם מתאמנים, עדיף קבוצות שרירים אחרות.`;
   a += ` השבוע: ${wk} מתוך ${p.workouts_per_week} אימונים${days ? ` (ימי האימון שלך: ${days})` : ''}.`;
   return { answer: a, used: ['ימי האימון שהגדרת', 'אימונים אחרונים'] };

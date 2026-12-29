@@ -163,16 +163,17 @@ const TREND_HE = { down: ['במגמת ירידה', 'g'], flat: ['יציב', 'm']
 const WDS = ['א׳', 'ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'ש׳'];
 const ST_HE = { done: 'בוצע', prog: 'בתהליך', today: 'היום', wait: 'לא היום', over: 'מעל היעד', rest: 'מנוחה' };
 const stag = (k, txt) => `<span class="st s-${k}">${txt || ST_HE[k]}</span>`;
-function todayBoard(d, wb) {
+function todayBoard(d, wb, ck) {
   const t = d.targets, g = d.intake, rows = [];
   const kTag = !g.kcal ? ['today', 'עוד לא'] : g.kcal > t.kcal_max ? ['over'] : g.kcal >= t.kcal_min ? ['done', 'ביעד'] : ['prog'];
   rows.push(['food', 'תזונה', `${n0(g.kcal)} מתוך ${rg(t.kcal_min, t.kcal_max)} קק"ל`, kTag, 'go', '#/food?add=1']);
   const pTag = g.protein >= t.protein ? ['done', 'הושלם'] : g.protein ? ['prog'] : ['today', 'עוד לא'];
   rows.push(['bolt', 'חלבון', `${n0(g.protein)} מתוך ${t.protein} ג'${g.protein_other ? ` · +${n0(g.protein_other)} לא נספרו` : ''}`, pTag, 'go', '#/food?add=1']);
-  rows.push(['dumbbell', 'אימון', d.trained ? 'האימון של היום נרשם' : d.planned ? 'לפי התוכנית — היום מתאמנים' : 'יום מנוחה — אותו יעד אכילה', d.trained ? ['done'] : d.planned ? ['today'] : ['rest'], d.trained ? 'go' : d.planned ? 'startToday' : 'restInfo', d.trained ? '#/train' : '']);
+  rows.push(['dumbbell', 'אימון', d.trained ? 'האימון של היום נרשם' : d.planned ? 'לפי התוכנית — היום מתאמנים' : (d.rest_cut ? `יום מנוחה — יעד נמוך ב-${d.rest_cut} קק"ל` : 'יום מנוחה'), d.trained ? ['done'] : d.planned ? ['today'] : ['rest'], d.trained ? 'go' : d.planned ? 'startToday' : 'restInfo', d.trained ? '#/train' : '']);
   const w = wb.today;
   rows.push(['scale', 'שקילה', w.weighed ? 'נשקלת היום' : w.weigh_day ? 'בבוקר, לפני אוכל' : `הבאה: יום ${WD[new Date(w.next_weigh + 'T12:00:00').getDay()]}`, w.weighed ? ['done'] : w.weigh_day ? ['today'] : ['wait', 'לא היום'], 'weigh', '']);
   rows.push(['ruler', 'מדידת היקפים', w.measure_day ? 'הגיע הזמן — פעם ב-6 שבועות' : `בעוד ${w.days_to_measure} ימים · ${heDate(w.next_measure, { day: 'numeric', month: 'short' })}`, w.measure_day ? ['today'] : ['wait', 'לא היום'], 'go', '#/body?t=measures']);
+  if (ck?.due) rows.unshift(['cal', `צ'ק-אין ${ck.every === 14 ? 'דו-שבועי' : 'שבועי'}`, '30 שניות — בודקים אם מתקדמים נכון', ['today', 'הגיע הזמן'], 'checkin', '']);
   const done = rows.filter((r) => r[3][0] === 'done').length, todo = rows.filter((r) => ['today', 'prog', 'over'].includes(r[3][0])).length;
   return `<section class="card board"><div class="bh"><div><h2>הלוח של היום</h2><span class="mt">${done} בוצעו · ${todo} פתוחים</span></div><div class="bprog"><i style="width:${Math.round(done / rows.length * 100)}%"></i></div></div>
     ${rows.map(([icon, name, sub, [k, txt], a, v]) => `<button class="brow k-${k}" data-a="${a}" data-v="${v}"><span class="bi">${ic(icon)}</span><div class="bt"><b>${name}</b><small>${sub}</small></div>${stag(k, txt)}</button>`).join('')}</section>`;
@@ -251,44 +252,38 @@ function weightCard(wi, pts) {
     <div class="row"><button class="btn ghost sm" data-a="weigh">${ic('plus')}שקילה</button><a class="link" href="#/body">כל ההתקדמות</a></div></section>`;
 }
 async function viewHome() {
-  const [d, wk, ws, tw, ck, wb, co] = await Promise.all([api('/api/fit/day?day=' + S.day), api('/api/fit/workouts'), api('/api/fit/series?kind=weight&days=60'), api('/api/fit/trainweek'), api('/api/fit/checkin/status'), api('/api/fit/weighboard'), api('/api/fit/caloffer')]);
-  const t = d.targets, g = d.intake, e = d.energy, tgt = d.target_kcal, left = tgt - g.kcal, over = g.kcal > t.kcal_max;
+  const [d, ws, tw, ck, wb] = await Promise.all([api('/api/fit/day?day=' + S.day), api('/api/fit/series?kind=weight&days=60'), api('/api/fit/trainweek'), api('/api/fit/checkin/status'), api('/api/fit/weighboard')]);
+  const t = d.targets, g = d.intake, tgt = d.target_kcal, left = tgt - g.kcal, over = g.kcal > t.kcal_max;
   const hour = new Date().getHours(), hi = hour < 5 ? 'לילה טוב' : hour < 12 ? 'בוקר טוב' : hour < 18 ? 'צהריים טובים' : 'ערב טוב';
-  const isToday = S.day === todayISO(), lastW = wk.workouts[0], p = S.me.profile;
-    const st = S.me.storage || {};
-  const store = st.cloud ? `<span class="chip ok">${ic('cloud')}נשמר בענן</span>` : `<span class="chip">${ic('phone')}נשמר במכשיר</span>`;
-  const mini = (lab, v, max, grad, col) => `<div class="mini"><div class="mr">${ringSVG({ size: 64, stroke: 7, p: v / max, grad })}<i style="color:${col}">${Math.min(999, Math.round(v / max * 100))}%</i></div>
-    <b><span data-count="${Math.round(v)}">0</span><small>/${max}ג'</small></b><span>${lab}</span><em>${v < max ? `נשארו ${n0(max - v)}` : 'הושלם ✓'}</em></div>`;
+  const isToday = S.day === todayISO(), p = S.me.profile, st = S.me.storage || {};
   const train = d.day_type === 'training'; S._rest = d.rest_note;
-  const eTot = (e.bmr || 0) + (e.neat || 0) + (e.eat || 0) + (e.tef || 0);
+  const mbar = (lab, v, max, cls) => `<div class="hm"><div class="hm-t"><span>${lab}</span><b><span data-count="${Math.round(v)}">0</span><small>/${max}</small></b></div><div class="hm-b"><i class="${cls}" style="width:${Math.min(100, v / max * 100)}%"></i></div><em>${v < max ? `נשארו ${n0(max - v)} ג'` : 'הושלם'}</em></div>`;
   app.innerHTML = `${top(`${hi}${S.me.user.name ? ', ' + esc(S.me.user.name) : ''}`, heDate(S.day), gearBtn)}
-  <div class="chips-row"><span class="chip ${train ? 'tr' : 'rs'}">${ic(train ? 'dumbbell' : 'moon')}${train ? 'יום אימון' : 'יום מנוחה'}</span>${d.trained ? `<span class="chip ok">${ic('check')}אימון בוצע</span>` : ''}${store}${isToday ? '' : '<button class="chip pri" data-a="goToday">חזרה להיום</button>'}</div>
-  ${st.note ? `<p class="warnline">${esc(st.note)}</p>` : ''}
-  <section class="hero">
-    <div class="hero-ring">${ringSVG({ size: 212, stroke: 18, p: g.kcal / tgt, grad: over ? 'gOver' : 'gK' })}
-      <div class="hc"><span class="k">${left >= 0 ? 'נשארו' : 'מעל היעד'}</span><b data-count="${Math.abs(left)}">0</b><span class="u">קק"ל</span></div></div>
-    <div class="hero-kv"><div><span>נאכל</span><b data-count="${g.kcal}">0</b></div><div><span>יעד</span><b>${rg(t.kcal_min, t.kcal_max)}</b></div>
-      <div><span>הוצאה משוערת</span><b>${e.tdee ? '~' + n0(e.tdee) : e.range ? rg(e.range[0], e.range[1]) : '—'}</b></div></div>
-    <div class="minis">${mini('חלבון', g.protein, t.protein, 'gP', '#7FF2E3')}${mini('פחמימות', g.carbs, t.carbs, 'gC', '#FFD98A')}${mini('שומן', g.fat, t.fat, 'gF', '#FFB0A8')}</div>
-    ${p.protein_mode !== 'all' ? `<p class="hero-note">חלבון נספר ממקורות חלבון בלבד${g.protein_other ? ` · ${n0(g.protein_other)} ג' מאורז/לחם וכו' לא נספרו` : ''}</p>` : ''}
+  <p class="savedl">${ic(st.cloud ? 'cloud' : 'phone')}${st.cloud ? 'נשמר בענן' : 'נשמר במכשיר'}</p>
+  ${st.note ? `<p class="warnline">${esc(st.note)}</p>` : ''}${isToday ? '' : `<button class="chip pri back-today" data-a="goToday">חזרה להיום</button>`}
+  <section class="hero ${train ? 'h-train' : 'h-rest'}">
+    <button class="hero-type" data-a="${train ? 'go' : 'restInfo'}" data-v="${train ? '#/train' : ''}">${ic(train ? 'dumbbell' : 'moon')}<span>${train ? (d.trained ? 'יום אימון · בוצע' : 'יום אימון') : 'יום מנוחה'}</span><em>${rg(t.kcal_min, t.kcal_max)} קק"ל${!train && t.cut ? ` · <bdi dir="ltr">−${t.cut}</bdi>` : ''}</em></button>
+    <div class="hero-ring">${ringSVG({ size: 200, stroke: 16, p: g.kcal / tgt, grad: over ? 'gOver' : 'gK' })}
+      <div class="hc"><span class="k">${left >= 0 ? 'נשארו' : 'מעל היעד'}</span><b data-count="${Math.abs(left)}">0</b><span class="u">קק"ל · נאכלו ${n0(g.kcal)}</span></div></div>
+    <div class="hms">${mbar('חלבון', g.protein, t.protein, 'p')}${mbar('פחמימות', g.carbs, t.carbs, 'c')}${mbar('שומן', g.fat, t.fat, 'f')}</div>
+    ${p.protein_mode !== 'all' && g.protein_other ? `<p class="hero-note">חלבון ממקורות חלבון בלבד · עוד ${n0(g.protein_other)} ג' מאורז/לחם לא נספרו</p>` : ''}
   </section>
   <div class="quick q3"><a class="btn pri" href="#/food?add=1">${ic('plus')}ארוחה</a><button class="btn dark" data-a="startToday">${ic('dumbbell')}אימון</button><button class="btn sec" data-a="weigh">${ic('scale')}שקילה</button></div>
-  ${isToday && ck.due ? `<button class="ckb" data-a="checkin"><span class="ckb-i">${ic('cal')}</span><div class="grow"><b>הגיע זמן הצ'ק-אין ה${ck.every === 14 ? 'דו-שבועי' : 'שבועי'}</b><span>שקילה + 30 שניות — ונדע אם מתקדמים בקצב הנכון ואם צריך לשנות קלוריות</span></div>${ic('fwd', 'chev')}</button>` : ''}
-  ${isToday && co.show ? `<section class="card offer"><div class="row"><span class="nxi">${ic('spark')}</span><div class="grow"><h2>ההמלצה שלי: להוריד טיפה קלוריות</h2><span class="mt">${esc(co.why)}</span></div></div>
-    <div class="ck-cmp"><div><span>עכשיו</span><b>${rg(co.before.kcal_min, co.before.kcal_max)}</b><small>פחמ׳ ${co.before.carbs} · שומן ${co.before.fat}</small></div>${ic('fwd')}<div class="new"><span>מוצע</span><b>${rg(co.targets.kcal_min, co.targets.kcal_max)}</b><small>פחמ׳ ${co.targets.carbs} · שומן ${co.targets.fat}</small></div></div>
-    <div class="grid2"><button class="btn ghost" data-a="coNo">לא עכשיו</button><button class="btn pri" data-a="coYes">${ic('check')}לעדכן</button></div></section>` : ''}
-  ${isToday ? todayBoard(d, wb) : ''}
-  ${weightCard(d.weight_info, ws.points)}
-  <div class="sec-h"><h2>השבוע שלי</h2><a class="link" href="#/train">אימונים</a></div>
+  ${isToday ? todayBoard(d, wb, ck) : ''}
+  <div class="sec-h"><h2>השבוע שלי</h2><a class="link" href="#/body?t=week">סיכום</a></div>
   ${weekBoard(tw, wb)}
-  ${lastW ? `<a class="card lastw" href="#/train"><div><b>${esc(lastW.title)}${lastW.rating ? ` <span class="pill r${lastW.rating}">${rateLabel(lastW.rating)}</span>` : ''}</b><small>${heDate(lastW.day, { weekday: 'short', day: 'numeric', month: 'short' })}${lastW.minutes ? ' · ' + n0(lastW.minutes) + ' דק׳' : ''} · ${lastW.sets.length} סטים${lastW.volume ? ' · ' + n0(lastW.volume) + ' ק"ג נפח' : ''}</small></div>${ic('fwd', 'chev')}</a>` : ''}
-  <details class="card energy"><summary><div><h2>הוצאה קלורית משוערת</h2><span class="mt">${e.tdee ? `כ-${n0(e.tdee)} קק"ל · ${e.balance < 0 ? 'גירעון' : 'עודף'} משוער ${n0(Math.abs(e.balance))}` : e.range ? `טווח ${n0(e.range[0])}–${n0(e.range[1])} קק"ל` : '—'}</span></div><span class="pill a">הערכה</span></summary>
+  ${weightCard(d.weight_info, ws.points)}`;
+  countUp();
+}
+function energyCard(e) {
+  const eTot = (e.bmr || 0) + (e.neat || 0) + (e.eat || 0) + (e.tef || 0);
+  return `<details class="card energy"><summary><div><h2>הוצאה קלורית משוערת</h2><span class="mt">${e.tdee ? `כ-${n0(e.tdee)} קק"ל · ${e.balance < 0 ? 'גירעון' : 'עודף'} משוער ${n0(Math.abs(e.balance))}` : e.range ? `טווח ${n0(e.range[0])}–${n0(e.range[1])} קק"ל` : '—'}</span></div><span class="pill a">הערכה</span></summary>
     ${eTot ? `<div class="stack">${[['bmr', 'var(--kcal)'], ['neat', 'var(--prot)'], ['eat', 'var(--carb)'], ['tef', 'var(--fat)']].map(([k, c]) => `<i style="flex:${e[k] || 0};background:${c}"></i>`).join('')}</div>` : ''}
     <div class="en"><div><i style="background:var(--kcal)"></i><b>${n0(e.bmr)}</b><span>מנוחה (BMR)</span></div><div><i style="background:var(--prot)"></i><b>${e.neat != null ? n0(e.neat) : '—'}</b><span>תנועה יומית</span></div>
       <div><i style="background:var(--carb)"></i><b>${n0(e.eat)}</b><span>אימונים</span></div><div><i style="background:var(--fat)"></i><b>${n0(e.tef)}</b><span>עיכול</span></div></div>
-    <p class="mt">חילוף חומרים לפי נוסחת Mifflin-St Jeor והמשקל האחרון; אימון לפי משך. בלי שעון אין מדידת תנועה יומית, ולכן זה טווח — מה שקובע באמת הוא מגמת המשקל לאורך שבועות. אימון לא מוסיף קלוריות ליעד.</p></details>`;
-  countUp();
+    <p class="mt">חילוף חומרים לפי נוסחת Mifflin-St Jeor והמשקל האחרון; אימון לפי משך. בלי שעון אין מדידת תנועה יומית, ולכן זה טווח — מה שקובע באמת הוא מגמת המשקל לאורך שבועות.</p></details>`;
 }
+const NX_IC = { checkin: 'cal', meal: 'food', train: 'dumbbell', protein: 'bolt', weigh: 'scale', measure: 'ruler' };
 
 // ---------------------------------------------------------------- תזונה
 async function viewFood(p) {
@@ -309,7 +304,8 @@ async function viewFood(p) {
       ${m.items.map((i) => `<div class="li"><div class="t"><b>${esc(i.name)}</b><small>${n1(i.grams)} ג' · ${esc(i.source)}</small>${i.protein >= 1 ? `<button class="pq ${i.pq ? 'on' : ''}" data-a="pqT" data-v="${i.id}|${i.pq ? 0 : 1}">${i.pq ? 'נספר לחלבון' : 'לא נספר לחלבון'}</button>` : ''}</div><div class="v">${n0(i.kcal)}<small>${n1(i.protein)} ח' · ${n1(i.carbs)} פ' · ${n1(i.fat)} ש'</small></div>
         <button class="x" data-a="editItem" data-v="${i.id}|${i.grams}" aria-label="שינוי כמות">${ic('edit')}</button><button class="x" data-a="delItem" data-v="${i.id}" aria-label="מחיקה">${ic('trash')}</button></div>`).join('')}
       <div class="mfoot"><span>${esc(m.time || '')}${m.note ? ' · ' + esc(m.note) : ''}</span><b>${n0(m.total.kcal)} קק"ל · ${n0(m.total.protein)} ח'</b></div></div>`).join('')}`).join('')
-    : `<div class="empty">${ic('food')}<b>עוד לא נרשמו ארוחות ${S.day === todayISO() ? 'היום' : 'ביום הזה'}</b><span>כתבו למעלה מה אכלתם, במילים שלכם.</span></div>`}</section>`;
+    : `<div class="empty">${ic('food')}<b>עוד לא נרשמו ארוחות ${S.day === todayISO() ? 'היום' : 'ביום הזה'}</b><span>כתבו למעלה מה אכלתם, במילים שלכם.</span></div>`}</section>
+  ${energyCard(d.energy)}`;
   renderAdd(mode);
   if (S.draft) renderDraft();
   if (p.get('add')) setTimeout(() => { $('#addCard')?.scrollIntoView({ block: 'start', behavior: reduce ? 'auto' : 'smooth' }); $('#addBody textarea')?.focus(); }, 80);
@@ -681,7 +677,7 @@ async function viewMore() {
 async function viewSettings() {
   const p = S.me.profile, t = p.targets, td = new Set(p.train_days || []);
   app.innerHTML = `${top('פרופיל ויעדים', '', '', '#/more')}
-  <form id="pF"><section class="card"><h2>ימי אימון</h2><p class="mt">בימים המסומנים האפליקציה תציג "יום אימון", ובשאר "יום מנוחה". היעדים זהים בשניהם.</p>
+  <form id="pF"><section class="card"><h2>ימי אימון</h2><p class="mt">בימים המסומנים האפליקציה תציג "יום אימון", ובשאר "יום מנוחה". ביום מנוחה היעד נמוך יותר (לפי ההגדרה ב"יעדים יומיים").</p>
     <div class="wdays">${WD.map((n, i) => `<label class="wd"><input type="checkbox" name="td" value="${i}" ${td.has(i) ? 'checked' : ''}><span>${n}</span></label>`).join('')}</div></section>
   <section class="card"><h2>ימי שקילה</h2><p class="mt">ההמלצה: 3 פעמים בשבוע בבוקר. מסתכלים על הממוצע השבועי.</p>
     <div class="wdays">${WD.map((n, i) => `<label class="wd"><input type="checkbox" name="wg" value="${i}" ${(p.weigh_days || [0, 3, 5]).includes(i) ? 'checked' : ''}><span>${n}</span></label>`).join('')}</div></section>
@@ -693,11 +689,12 @@ async function viewSettings() {
     <div class="f">כל כמה זמן צ'ק-אין?<div class="tri two">${[[7, 'כל שבוע'], [14, 'כל שבועיים']].map(([v, l]) => `<label><input type="radio" name="checkin_every" value="${v}" ${(p.checkin_every || 7) === v ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div></div>
     <p class="mt">בצ'ק-אין: שקילה, תמונת מצב (קצב ירידה, תזונה, אימונים) והמלצה — למשל להוריד 150 קק"ל אם המשקל לא זז. היעד משתנה רק אם תאשר.</p>
     <button type="button" class="btn sec wide" data-a="ics">${ic('cal')}הוספת תזכורות ליומן של הטלפון</button></section>
-  <section class="card"><h2>יעדים יומיים</h2><div class="grid2">
+  <section class="card"><h2>יעדים יומיים</h2><p class="mt">היעד של יום אימון:</p><div class="grid2">
     <label class="f">קלוריות מינימום<input class="inp" name="kcal_min" type="number" value="${t.kcal_min}"></label><label class="f">קלוריות מקסימום<input class="inp" name="kcal_max" type="number" value="${t.kcal_max}"></label>
     <label class="f">חלבון (ג')<input class="inp" name="protein" type="number" value="${t.protein}"></label><label class="f">פחמימות (ג')<input class="inp" name="carbs" type="number" value="${t.carbs}"></label>
     <label class="f">שומן (ג')<input class="inp" name="fat" type="number" value="${t.fat}"></label></div>
-    <p class="mt">המערכת לא משנה יעדים לבד — רק אתה. אימון לא מוסיף קלוריות ליעד, ויום מנוחה לא מוריד.</p></section>
+    <label class="f">ביום מנוחה<select class="inp" name="rest_cut">${[[0, 'אותו יעד כמו ביום אימון'], [150, '150 קק"ל פחות'], [250, '250 קק"ל פחות (מומלץ)'], [350, '350 קק"ל פחות']].map(([v, l]) => `<option value="${v}" ${(p.rest_cut ?? 250) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    <p class="mt">ההורדה ביום מנוחה באה רק מפחמימות. החלבון והשומן נשארים. המערכת לא משנה יעדים לבד — רק אתה, כאן.</p></section>
   <section class="card"><h2>פרטים</h2><div class="grid2">
     <label class="f">שם<input class="inp" name="name" value="${esc(p.name || S.me.user.name || '')}" maxlength="40"></label><label class="f">גיל<input class="inp" name="age" type="number" min="10" max="100" value="${p.age}"></label>
     <label class="f">גובה (ס"מ)<input class="inp" name="height_cm" type="number" min="100" max="250" value="${p.height_cm}"></label>
@@ -708,7 +705,7 @@ async function viewSettings() {
   <section class="card"><h2>המטרות שלך</h2>${(p.goals || []).map((gg) => `<p class="goal">${ic('check')}${esc(gg)}</p>`).join('')}</section>`;
   $('#pF').onsubmit = async (e) => {
     e.preventDefault(); const fd = new FormData(e.target), f = Object.fromEntries(fd);
-    const body = { name: f.name || null, age: +f.age, height_cm: +f.height_cm, sex: f.sex, measure_every_days: +f.measure_every_days, train_days: fd.getAll('td').map(Number), weigh_days: fd.getAll('wg').map(Number), protein_mode: f.protein_mode, workouts_goal: +f.workouts_goal, checkin_wd: +f.checkin_wd, checkin_every: +f.checkin_every,
+    const body = { name: f.name || null, age: +f.age, height_cm: +f.height_cm, sex: f.sex, measure_every_days: +f.measure_every_days, train_days: fd.getAll('td').map(Number), weigh_days: fd.getAll('wg').map(Number), protein_mode: f.protein_mode, workouts_goal: +f.workouts_goal, rest_cut: +f.rest_cut, checkin_wd: +f.checkin_wd, checkin_every: +f.checkin_every,
       targets: { kcal_min: +f.kcal_min, kcal_max: +f.kcal_max, protein: +f.protein, carbs: +f.carbs, fat: +f.fat } };
     try { const np = await api('/api/fit/profile', { method: 'PUT', body }); S.me.profile = np; if (np.name) S.me.user.name = np.name; celebrate('נשמר'); } catch { /* */ }
   };
@@ -832,6 +829,7 @@ const A = {
   photo: async (b, v) => { const r = await api(`/api/fit/measures/${v}/photo`); sheet('תמונת התקדמות', `<img class="photo" src="${esc(r.photo)}" alt="תמונת התקדמות">`); },
   ask: (b, v) => ask(v),
   woAll: () => { S.woAll = true; render(); },
+  nx: (b, v) => ({ checkin: () => A.checkin(), meal: () => (location.hash = '#/food?add=1'), protein: () => (location.hash = '#/food?add=1'), train: () => A.startToday(), weigh: () => A.weigh(), measure: () => (location.hash = '#/body?t=measures') }[v] || (() => {}))(),
   coYes: async () => { try { const r = await api('/api/fit/caloffer', { method: 'POST', body: { accept: true } }); S.me.profile = r.profile; celebrate('היעד עודכן', `${n0(r.profile.targets.kcal_min)}–${n0(r.profile.targets.kcal_max)} קק"ל`); render(); } catch { /* */ } },
   coNo: async () => { try { await api('/api/fit/caloffer', { method: 'POST', body: { accept: false } }); toast('בסדר — היעד נשאר. אפשר לשנות בהגדרות'); render(); } catch { /* */ } },
   pqT: async (b, v) => { const [id, on] = v.split('|').map(Number); try { await api('/api/fit/items/' + id, { method: 'PATCH', body: { pq: !!on } }); toast(on ? 'נספר לחלבון' : 'לא נספר לחלבון'); render(); } catch { /* */ } },
