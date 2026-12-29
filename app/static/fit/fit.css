@@ -664,3 +664,38 @@ body[data-view=coach] .app { padding-bottom: calc(200px + var(--safe-b)); }
 .focus .chev { color: var(--mt); }
 @media (prefers-reduced-motion: reduce) { .hm-b i { transition: none; } }
 .savedl { display: flex; align-items: center; gap: 5px; margin: -8px 2px 12px; font-size: 12px; color: var(--mt); font-weight: 600; } .savedl .ic { width: 14px; height: 14px; }
+
+/* ---------- v7: "היום" + "השבוע" — שקט ומסודר ---------- */
+.tdl, .wkp { padding: 16px 16px 12px; }
+.tdl-h { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 4px; }
+.tdl-h h2 { margin: 0; font-size: 17px; } .tdl-h span { font-size: 12.5px; color: var(--mt); font-weight: 600; }
+.tdr { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 0; border: 0; border-bottom: 1px solid var(--line); background: none; font: inherit; color: var(--ink); text-align: right; cursor: pointer; }
+.tdr:last-of-type { border-bottom: 0; }
+.tdc { width: 24px; height: 24px; flex: none; border-radius: 50%; border: 2px solid #C9D3E6; display: grid; place-items: center; transition: background .25s var(--ease), border-color .25s; }
+.tdr.done .tdc { background: var(--good); border-color: var(--good); } .tdc .ic { width: 14px; height: 14px; color: #fff; stroke-width: 3; }
+.tdr b { display: block; font-size: 15px; font-weight: 650; } .tdr small { display: block; font-size: 12.5px; color: var(--mt); margin-top: 1px; }
+.tdr.done b { color: var(--mt); text-decoration: line-through; text-decoration-color: rgba(102, 114, 140, .4); }
+.tdi { width: 18px; height: 18px; color: #A5B1C8; flex: none; }
+.tdl-empty { display: flex; gap: 10px; align-items: flex-start; margin: 8px 0 4px; font-size: 14px; color: var(--ink2); line-height: 1.5; } .tdl-empty .ic { width: 18px; height: 18px; color: #6D5BD0; flex: none; margin-top: 2px; }
+.tdl-f { margin: 8px 0 0; padding-top: 10px; border-top: 1px solid var(--line); font-size: 12px; color: var(--mt); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.wkp-d { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; margin-top: 10px; }
+.wkd { display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 9px 0 8px; border: 0; border-radius: 14px; background: #F4F6FB; font: inherit; color: var(--ink); cursor: pointer; }
+.wkd small { font-size: 11.5px; font-weight: 700; color: var(--mt); }
+.wkd-i { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; }
+.wkd-i .ic { width: 15px; height: 15px; }
+.wkd.tr .wkd-i { background: rgba(61, 107, 255, .12); color: var(--kcal); } .wkd.rs .wkd-i { background: rgba(109, 91, 208, .12); color: #6D5BD0; }
+.wkd b { font-size: 12px; font-weight: 750; letter-spacing: -.01em; }
+.wkd-s { width: 6px; height: 6px; border-radius: 50%; background: transparent; display: inline-block; }
+.wkd-s.pl { box-shadow: inset 0 0 0 1.5px #8EA2C8; } .wkd-s.on { background: var(--kcal); }
+.wkd.td { background: #fff; box-shadow: inset 0 0 0 2px var(--kcal); } .wkd.td small { color: var(--kcal); }
+.wkd.past { opacity: .62; }
+.lg { width: 9px; height: 9px; border-radius: 3px; display: inline-block; } .lg.tr { background: rgba(61, 107, 255, .35); } .lg.rs { background: rgba(109, 91, 208, .35); margin-inline-start: 6px; }
+.tdl-f .wkd-s { margin-inline-start: 6px; }
+.dp-h { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-radius: 14px; font-size: 15px; }
+.dp-h.tr { background: rgba(61, 107, 255, .08); color: var(--kcal); } .dp-h.rs { background: rgba(109, 91, 208, .09); color: #5845BE; }
+.dp-h .ic { width: 18px; height: 18px; } .dp-h .pill { margin-inline-start: auto; }
+.dp-k { margin: 14px 0 10px; text-align: center; } .dp-k span { display: block; font-size: 12.5px; color: var(--mt); } .dp-k b { display: block; font-size: 30px; font-weight: 800; letter-spacing: -.02em; } .dp-k small { font-size: 12px; color: var(--mt); }
+.dp-m { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 10px; }
+.dp-m div { padding: 10px 6px; border-radius: 12px; background: var(--soft); text-align: center; } .dp-m span { display: block; font-size: 11.5px; color: var(--mt); } .dp-m b { font-size: 17px; }
+.dp-m div:nth-child(1) b { color: #0B8478; }
+.li .t b .ic { width: 15px; height: 15px; vertical-align: -2px; }

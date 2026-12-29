@@ -591,7 +591,7 @@ function lastMeasureDay() { return D.measures.map((m) => m.day).sort().at(-1) ||
 function weighBoard(day = today()) {
   const p = profile(), wdays = p.weigh_days?.length ? p.weigh_days : [0, 3, 5], from = weekStart(day), pts = dailyWeights();
   const byDay = Object.fromEntries(pts.map((x) => [x.d, x.v]));
-  const days = Array.from({ length: 7 }, (_, i) => addDays(from, i)).map((d) => { const k = d <= day ? intake(d).kcal : 0; return { day: d, wd: weekday(d), planned: wdays.includes(weekday(d)), kg: byDay[d] ?? null, kcal: k, kcal_ok: k ? ((x) => k >= x.kcal_min * 0.95 && k <= x.kcal_max * 1.05)(targetsFor(d, p)) : null }; });
+  const days = Array.from({ length: 7 }, (_, i) => addDays(from, i)).map((d) => { const k = d <= day ? intake(d).kcal : 0; return { day: d, wd: weekday(d), planned: wdays.includes(weekday(d)), kg: byDay[d] ?? null, kcal: k, kcal_ok: k ? ((x) => k >= x.kcal_min * 0.95 && k <= x.kcal_max * 1.05)(targetsFor(d, p)) : null, plan: (({ type, kcal_min, kcal_max, protein, carbs, fat, cut }) => ({ type, kcal_min, kcal_max, protein, carbs, fat, cut }))(targetsFor(d, p)), train_planned: (p.train_days || []).includes(weekday(d)), trained: D.workouts.some((w) => w.day === d) }; });
   const done = days.filter((x) => x.kg != null).length, goal = wdays.length;
   // טבלת שבועות: ממוצע, שינוי מול השבוע הקודם, קצב %, אימונים וקלוריות — 8 שבועות אחורה
   const weeks = [];

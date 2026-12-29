@@ -213,6 +213,29 @@ function weighWeek(wb) {
     <details class="tip"><summary>${ic('spark')}כל כמה זמן להישקל ולמדוד?</summary><p>${esc(wb.how)}</p><p>מדידת היקפים: פעם ב-${Math.round(wb.measure_every / 7)} שבועות. ימי השקילה משתנים ב"הגדרות".</p></details></section>`;
 }
 
+// ---------- בית v7: "היום" = רק מה שרלוונטי היום · "השבוע" = שורת ימים אחת, לכל יום סוג + יעד
+function todayList(d, wb, ck) {
+  const w = wb.today, rows = [];
+  if (ck?.due) rows.push(['cal', `צ'ק-אין ${ck.every === 14 ? 'דו-שבועי' : 'שבועי'}`, 'שקילה + 30 שניות — בודקים אם מתקדמים נכון', false, 'checkin', '']);
+  if (d.planned || d.trained) rows.push(['dumbbell', 'אימון', d.trained ? 'נרשם — כל הכבוד' : 'לפי התוכנית שלך היום מתאמנים', d.trained, d.trained ? 'go' : 'startToday', d.trained ? '#/train' : '']);
+  if (w.weigh_day) rows.push(['scale', 'שקילה', w.weighed ? 'נשקלת היום' : 'בבוקר, אחרי שירותים ולפני אוכל', w.weighed, 'weigh', '']);
+  if (w.measure_day) rows.push(['ruler', 'מדידת היקפים', 'פעם ב-6 שבועות — הגיע הזמן', false, 'go', '#/body?t=measures']);
+  const nextW = !w.weigh_day || w.weighed ? `שקילה הבאה: יום ${WD[new Date(w.next_weigh + 'T12:00:00').getDay()]}` : '';
+  const tail = [nextW, w.measure_day ? '' : `מדידה בעוד ${w.days_to_measure} ימים`].filter(Boolean).join(' · ');
+  return `<section class="card tdl"><div class="tdl-h"><h2>היום</h2><span>${rows.length ? `${rows.filter((r) => r[3]).length}/${rows.length}` : ''}</span></div>
+    ${rows.length ? rows.map(([icon, name, sub, done, a, v]) => `<button class="tdr ${done ? 'done' : ''}" data-a="${a}" data-v="${v}"><span class="tdc">${done ? ic('check') : ''}</span><div class="grow"><b>${name}</b><small>${sub}</small></div>${ic(icon, 'tdi')}</button>`).join('')
+      : `<p class="tdl-empty">${ic('moon')}<span>אין משימות היום. אוכלים לפי היעד ומגיעים לחלבון — זה כל מה שצריך.</span></p>`}
+    ${tail ? `<p class="tdl-f">${tail}</p>` : ''}</section>`;
+}
+function weekPlan(tw, wb) {
+  const td = todayISO();
+  const okDays = wb.days.filter((x) => x.kcal_ok).length, logged = wb.days.filter((x) => x.kcal).length;
+  return `<section class="card wkp"><div class="tdl-h"><h2>השבוע</h2><span>אימונים ${tw.done}/${tw.goal} · שקילות ${wb.done}/${wb.goal}${logged ? ` · תזונה ${okDays}/${logged}` : ''}</span></div>
+    <div class="wkp-d">${wb.days.map((x) => { const tr = x.plan.type === 'training', past = x.day < td; return `<button class="wkd ${tr ? 'tr' : 'rs'} ${x.day === td ? 'td' : ''} ${past ? 'past' : ''}" data-a="dayPlan" data-v="${x.day}">
+      <small>${WDS[x.wd]}</small><span class="wkd-i">${x.trained ? ic('check') : ic(tr ? 'dumbbell' : 'moon')}</span><b>${(x.plan.kcal_min / 1000).toFixed(1)}k</b><i class="wkd-s ${x.kg != null ? 'on' : x.planned ? 'pl' : ''}"></i></button>`; }).join('')}</div>
+    <p class="tdl-f"><i class="lg tr"></i>אימון <i class="lg rs"></i>מנוחה <i class="wkd-s pl"></i>יום שקילה · לחיצה על יום = התוכנית שלו</p></section>`;
+}
+
 // דירוג אימון: 1–5
 const RATE = [[1, 'קשה'], [2, 'חלש'], [3, 'בסדר'], [4, 'טוב'], [5, 'מצוין']];
 const rateLabel = (r) => RATE.find((x) => x[0] === r)?.[1] || '';
@@ -252,7 +275,7 @@ function weightCard(wi, pts) {
     <div class="row"><button class="btn ghost sm" data-a="weigh">${ic('plus')}שקילה</button><a class="link" href="#/body">כל ההתקדמות</a></div></section>`;
 }
 async function viewHome() {
-  const [d, ws, tw, ck, wb] = await Promise.all([api('/api/fit/day?day=' + S.day), api('/api/fit/series?kind=weight&days=60'), api('/api/fit/trainweek'), api('/api/fit/checkin/status'), api('/api/fit/weighboard')]);
+  const [d, ws, tw, ck, wb] = S._home = await Promise.all([api('/api/fit/day?day=' + S.day), api('/api/fit/series?kind=weight&days=60'), api('/api/fit/trainweek'), api('/api/fit/checkin/status'), api('/api/fit/weighboard')]);
   const t = d.targets, g = d.intake, tgt = d.target_kcal, left = tgt - g.kcal, over = g.kcal > t.kcal_max;
   const hour = new Date().getHours(), hi = hour < 5 ? 'לילה טוב' : hour < 12 ? 'בוקר טוב' : hour < 18 ? 'צהריים טובים' : 'ערב טוב';
   const isToday = S.day === todayISO(), p = S.me.profile, st = S.me.storage || {};
@@ -269,9 +292,8 @@ async function viewHome() {
     ${p.protein_mode !== 'all' && g.protein_other ? `<p class="hero-note">חלבון ממקורות חלבון בלבד · עוד ${n0(g.protein_other)} ג' מאורז/לחם לא נספרו</p>` : ''}
   </section>
   <div class="quick q3"><a class="btn pri" href="#/food?add=1">${ic('plus')}ארוחה</a><button class="btn dark" data-a="startToday">${ic('dumbbell')}אימון</button><button class="btn sec" data-a="weigh">${ic('scale')}שקילה</button></div>
-  ${isToday ? todayBoard(d, wb, ck) : ''}
-  <div class="sec-h"><h2>השבוע שלי</h2><a class="link" href="#/body?t=week">סיכום</a></div>
-  ${weekBoard(tw, wb)}
+  ${isToday ? todayList(d, wb, ck) : ''}
+  ${weekPlan(tw, wb)}
   ${weightCard(d.weight_info, ws.points)}`;
   countUp();
 }
@@ -829,6 +851,18 @@ const A = {
   photo: async (b, v) => { const r = await api(`/api/fit/measures/${v}/photo`); sheet('תמונת התקדמות', `<img class="photo" src="${esc(r.photo)}" alt="תמונת התקדמות">`); },
   ask: (b, v) => ask(v),
   woAll: () => { S.woAll = true; render(); },
+  dayPlan: (b, v) => {
+    const wb = S._home[4], x = wb.days.find((y) => y.day === v); if (!x) return;
+    const tr = x.plan.type === 'training', isT = v === todayISO(), past = v < todayISO();
+    sheet(`${isT ? 'היום · ' : ''}יום ${WD[x.wd]} ${heDate(v, { day: 'numeric', month: 'short' })}`, `
+      <div class="dp-h ${tr ? 'tr' : 'rs'}">${ic(tr ? 'dumbbell' : 'moon')}<b>${tr ? 'יום אימון' : 'יום מנוחה'}</b>${x.trained ? '<span class="pill g">אימון נרשם</span>' : x.train_planned ? '' : tr ? '' : ''}</div>
+      <div class="dp-k"><span>יעד קלוריות</span><b>${rg(x.plan.kcal_min, x.plan.kcal_max)}</b>${x.plan.cut ? `<small>${x.plan.cut} פחות מיום אימון — מפחמימות</small>` : ''}</div>
+      <div class="dp-m"><div><span>חלבון</span><b>${x.plan.protein}</b></div><div><span>פחמימות</span><b>${x.plan.carbs}</b></div><div><span>שומן</span><b>${x.plan.fat}</b></div></div>
+      <div class="list">${x.planned ? `<div class="li"><div class="t"><b>${ic('scale')} יום שקילה</b><small>${x.kg != null ? `נשקלת: ${n1(x.kg)} ק"ג` : past ? 'לא נשקלת' : 'בבוקר, לפני אוכל'}</small></div></div>` : ''}
+        ${past || isT ? `<div class="li"><div class="t"><b>${ic('food')} אכלת</b><small>${x.kcal ? `${n0(x.kcal)} קק"ל${x.kcal_ok ? ' · ביעד' : ' · מחוץ לטווח'}` : 'לא נרשמו ארוחות'}</small></div></div>` : ''}</div>
+      <p class="mt">ימי האימון והשקילה נקבעים ב<a class="link" href="#/settings">פרופיל ויעדים</a>.</p>
+      <button class="btn pri wide" data-close>סגירה</button>`);
+  },
   nx: (b, v) => ({ checkin: () => A.checkin(), meal: () => (location.hash = '#/food?add=1'), protein: () => (location.hash = '#/food?add=1'), train: () => A.startToday(), weigh: () => A.weigh(), measure: () => (location.hash = '#/body?t=measures') }[v] || (() => {}))(),
   coYes: async () => { try { const r = await api('/api/fit/caloffer', { method: 'POST', body: { accept: true } }); S.me.profile = r.profile; celebrate('היעד עודכן', `${n0(r.profile.targets.kcal_min)}–${n0(r.profile.targets.kcal_max)} קק"ל`); render(); } catch { /* */ } },
   coNo: async () => { try { await api('/api/fit/caloffer', { method: 'POST', body: { accept: false } }); toast('בסדר — היעד נשאר. אפשר לשנות בהגדרות'); render(); } catch { /* */ } },
