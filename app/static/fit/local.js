@@ -629,6 +629,9 @@ function weighBoard(day = today()) {
     w.status = w.avg == null ? 'none' : w.pct == null ? 'start' : w.pct >= 1.2 ? 'fast' : w.pct >= 0.4 ? 'good' : w.pct >= 0.1 ? 'slow' : w.pct > -0.1 ? 'flat' : 'up';
     if (w.avg != null) prev = w.avg;
   }
+  // עלייה בשבוע בודד = תנודה (מים, מלח, אוכל). "עלייה" רק אם חוזרת שבועיים ברצף
+  const wa = weeks.filter((w) => w.avg != null);
+  wa.forEach((w, i) => { if (w.status === 'up' && !(i > 0 && ['up', 'wobble'].includes(wa[i - 1].status))) w.status = 'wobble'; });
   // תחזית לשבוע הבא: לפי הקצב של עד 3 השבועות האחרונים עם נתונים, מוגבל לטווח בריא (0.4%–1% בשבוע). יעד: 0.7% בשבוע
   const withAvg = weeks.filter((w) => w.avg != null), lastAvg = withAvg.at(-1)?.avg ?? null;
   let forecast = null;
@@ -697,9 +700,10 @@ function checkinReport(feel = {}, day = today()) {
   const seen = [], todo = [];
   let verdict, title, rec = null;
   const goodLog = logged.length >= Math.ceil(every * 0.6), overEat = avgK != null && avgK > t.kcal_max * 1.07;
-  if (cur.length < 2 || base == null) {
+  const needW = Math.max(1, Math.min(2, Math.round((p.weigh_days?.length || 3) * every / 7)));
+  if (cur.length < needW || base == null) {
     verdict = 'need_data'; title = 'עוד אין מספיק שקילות כדי לקבוע מגמה';
-    todo.push(`להישקל לפחות ${every === 7 ? '3' : '5'} בקרים עד הצ'ק-אין הבא — כך יהיה ממוצע אמין`);
+    todo.push(needW === 1 ? 'להישקל בבוקר של יום השקילה — זה כל מה שצריך לצ\'ק-אין' : `להישקל לפחות ${every === 7 ? '3' : '5'} בקרים עד הצ'ק-אין הבא — כך יהיה ממוצע אמין`);
   } else if (!goodLog || overEat) {
     verdict = 'adherence'; title = !goodLog ? 'קודם תיעוד — ואז מחליטים' : 'הממוצע היה מעל היעד — לא משנים יעד עכשיו';
     todo.push(!goodLog ? `לתעד לפחות ${Math.ceil(every * 0.7)} מתוך ${every} ימים — בלי זה אי אפשר לדעת אם היעד מתאים` : `להתקרב ליעד ${t.kcal_min}–${t.kcal_max} ברוב הימים, ואז לבדוק שוב`);

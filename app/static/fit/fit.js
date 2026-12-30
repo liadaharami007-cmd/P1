@@ -192,7 +192,7 @@ function weekBoard(tw, wb) {
     ${row('אימון', 'tr', `${tw.done}/${tw.goal}`)}${row('שקילה', 'wg', `${wb.done}/${wb.goal}`)}${row('תזונה', 'fd', `${okDays}/${logged || 0} ביעד`)}
     <p class="mt sm">מקווקו = מתוכנן · ירוק = ביעד · כתום = מחוץ לטווח הקלוריות</p></section>`;
 }
-const WST = { good: ['g', 'בקצב'], fast: ['a', 'מהיר'], slow: ['a', 'איטי'], flat: ['m', 'יציב'], up: ['r', 'עלייה'], start: ['b', 'התחלה'], none: ['m', '—'] };
+const WST = { wobble: ['m', 'תנודה'], good: ['g', 'בקצב'], fast: ['a', 'מהיר'], slow: ['a', 'איטי'], flat: ['m', 'יציב'], up: ['r', 'עלייה'], start: ['b', 'התחלה'], none: ['m', '—'] };
 function weighTable(wb) {
   const rows = wb.weeks.filter((w) => w.avg != null || w.current);
   return `<section class="card wtable"><div class="bh"><div><h2>לוח שקילות שבועי</h2><span class="mt">ממוצע שבועי — לא שקילה בודדת</span></div></div>
@@ -201,7 +201,7 @@ function weighTable(wb) {
       <span class="wt-v">${w.avg != null ? n1(w.avg) : '—'}</span><span class="wt-c ${w.change < 0 ? 'dn' : w.change > 0 ? 'upx' : ''}">${w.change != null ? `<bdi dir="ltr">${w.change > 0 ? '+' : ''}${n1(w.change)}</bdi>${w.pct != null ? `<small>${w.pct > 0 ? '−' : '+'}${n1(Math.abs(w.pct))}%</small>` : ''}` : '—'}</span>
       <span>${w.avg != null ? `<span class="pill ${WST[w.status][0]}">${WST[w.status][1]}</span>` : '<span class="pill m">אין עדיין</span>'}</span></div>`).join('')}
     ${wb.forecast ? `<div class="wt-r fc"><span class="wt-w"><b>שבוע הבא</b><small>${esc(wb.forecast.note)}</small></span><span class="wt-v">${wb.forecast.expected != null ? '~' + n1(wb.forecast.expected) : '—'}</span><span class="wt-c"><small>יעד</small>${n1(wb.forecast.target)}</span><span><span class="pill b">תחזית</span></span></div>` : ''}
-    <p class="mt sm">יעד = ירידה של 0.7% בשבוע (טווח בריא 0.4%–1%). התחזית לפי הקצב שלך בשבועות האחרונים — הערכה, לא הבטחה.</p></section>`;
+    <p class="mt sm">יעד = ירידה של 0.7% בשבוע (טווח בריא 0.4%–1%). עלייה בשבוע אחד = "תנודה" (מים, מלח, אוכל) — לא כישלון. התחזית לפי הקצב שלך בשבועות האחרונים — הערכה, לא הבטחה.</p></section>`;
 }
 function weighWeek(wb) {
   const td = todayISO(), w = wb.today;
@@ -378,6 +378,7 @@ function renderDraft() {
   const tot = { kcal: 0, protein: 0, carbs: 0, fat: 0 }; let ready = true;
   el.innerHTML = `<div class="dh"><h2>בדיקה לפני שמירה</h2><span class="mt">הערכים מהמקור שמופיע — אפשר לתקן הכל</span></div>${S.draft.map((it, i) => {
     const o = it.options[it.pick];
+    if (it.grams) it.ask = it.ask.filter((q) => !/כמות|גרמ|גרם/.test(q));
     if (!o || !it.grams || it.ask.length) ready = false;
     const v = o && it.grams ? ['kcal', 'protein', 'carbs', 'fat'].reduce((a, k) => ({ ...a, [k]: (o.per100[k] || 0) * it.grams / 100 }), {}) : null;
     if (v) Object.keys(tot).forEach((k) => { tot[k] += v[k]; });
@@ -396,10 +397,31 @@ function renderDraft() {
   <label class="f">הערה<input class="inp" id="dNote" maxlength="200"></label>
   <div class="grid2" style="margin-top:12px"><button class="btn sec" data-a="cancelDraft">ביטול</button><button class="btn pri" data-a="saveDraft" ${ready ? '' : 'disabled'}>שמירה ביומן</button></div>
   ${ready ? '' : '<p class="mt">כדי לשמור: לענות על השאלות (כמות / מצב הכנה) ולבחור מקור ערכים לכל פריט.</p>'}`;
-  $$('[data-c]', el).forEach((inp) => {
+  // גרמים: עדכון חי של המספרים וכפתור השמירה — בלי לצייר מחדש (אחרת הלחיצה על "שמירה" אחרי הקלדה הולכת לאיבוד)
+  const liveNums = () => {
+    const tot = { kcal: 0, protein: 0, carbs: 0, fat: 0 };
+    S.draft.forEach((it, i) => {
+      const o = it.options[it.pick], box = $$('.rev', el)[i]; if (!box) return;
+      let calc = $('.calc', box);
+      if (!o || !it.grams) { if (calc) calc.hidden = true; return; }
+      const v = ['kcal', 'protein', 'carbs', 'fat'].reduce((a, k) => ({ ...a, [k]: (o.per100[k] || 0) * it.grams / 100 }), {});
+      Object.keys(tot).forEach((k) => { tot[k] += v[k]; });
+      if (!calc) { calc = document.createElement('div'); calc.className = 'calc'; ($('.src', box) || box).after(calc); }
+      calc.hidden = false;
+      calc.innerHTML = `<div><b>${n1(v.kcal)}</b><span>קק"ל</span></div><div><b>${n1(v.protein)}</b><span>חלבון</span></div><div><b>${n1(v.carbs)}</b><span>פחמימות</span></div><div><b>${n1(v.fat)}</b><span>שומן</span></div>`;
+      it.ask = it.ask.filter((q) => !/כמות|גרמ|גרם/.test(q));
+      $$('.ask', box).forEach((a) => { if (/כמות|גרמ|גרם/.test(a.textContent)) a.hidden = true; });
+    });
+    const t = $('.tot b', el); if (t) t.textContent = `${n0(tot.kcal)} קק"ל · ${n0(tot.protein)} ח' · ${n0(tot.carbs)} פ' · ${n0(tot.fat)} ש'`;
+    const ok = S.draft.every((x) => x.options[x.pick] && x.grams && !x.ask.length);
+    const b = $('[data-a=saveDraft]', el); if (b) b.disabled = !ok;
+    const hint = b && b.closest('.grid2') && b.closest('.grid2').nextElementSibling;
+    if (hint && hint.classList.contains('mt')) hint.hidden = ok;
+  };
+  $$('[data-c=grams]', el).forEach((inp) => { inp.oninput = inp.onchange = () => { S.draft[+inp.dataset.i].grams = +inp.value || null; liveNums(); }; });
+  $$('[data-c]:not([data-c=grams])', el).forEach((inp) => {
     inp.onchange = async () => {
       const it = S.draft[+inp.dataset.i], c = inp.dataset.c;
-      if (c === 'grams') { it.grams = +inp.value || null; it.ask = it.ask.filter((q) => !q.includes('גרם')); }
       if (c === 'pick') it.pick = +inp.value;
       if (c === 'state') {
         it.state = inp.value || null; it.ask = it.ask.filter((q) => !q.includes('מבושל'));
@@ -813,6 +835,7 @@ const A = {
   cancelDraft: () => { S.draft = null; render(); },
   saveDraft: async (b) => {
     b.disabled = true;
+    S.draft.forEach((it) => { if (it.grams) it.ask = it.ask.filter((q) => !/כמות|גרמ|גרם/.test(q)); });
     const items = S.draft.map((it) => { const o = it.options[it.pick]; return { name: it.match ? o.name : it.name, grams: it.grams, state: it.state, per100: o.per100, source: o.source, source_ref: o.source_ref, brand: o.brand }; });
     try {
       const r = await api('/api/fit/meals', { method: 'POST', body: { items, day: S.day, time: $('#dTime').value, slot: $('#dSlot').value || null, note: $('#dNote').value || null }, queue: true });
