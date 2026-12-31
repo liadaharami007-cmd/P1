@@ -699,3 +699,7 @@ body[data-view=coach] .app { padding-bottom: calc(200px + var(--safe-b)); }
 .dp-m div { padding: 10px 6px; border-radius: 12px; background: var(--soft); text-align: center; } .dp-m span { display: block; font-size: 11.5px; color: var(--mt); } .dp-m b { font-size: 17px; }
 .dp-m div:nth-child(1) b { color: #0B8478; }
 .li .t b .ic { width: 15px; height: 15px; vertical-align: -2px; }
+
+/* כפתור אישור בשורת "היום" */
+.tdb { flex: none; padding: 7px 14px; border-radius: 999px; background: var(--kcal); color: #fff; font-size: 13px; font-weight: 650; box-shadow: 0 4px 12px rgba(61, 107, 255, .25); }
+.tdr:active .tdb { transform: scale(.96); }
