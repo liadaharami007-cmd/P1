@@ -43,7 +43,7 @@ const ICONS = {
   link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>', phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
   cloud: '<path d="M7 18h10a4 4 0 0 0 .6-8 6 6 0 0 0-11.4 1.5A3.3 3.3 0 0 0 7 18z"/>', scale: '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 9.5a4 4 0 0 1 6 0l-2 2.5"/>',
   ruler: '<path d="M4 16 16 4l4 4L8 20z"/><path d="M8 12l2 2M11 9l1.5 1.5M14 6l2 2"/>', list: '<path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>', play: '<path d="M7 5v14l12-7z"/>',
-  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/>', out: '<path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/>', img: '<rect x="3.5" y="5" width="17" height="14" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="M20 16l-5-5-8 8"/>',
+  pill: '<rect x="3.5" y="8.5" width="17" height="7" rx="3.5" transform="rotate(-35 12 12)"/><path d="M10 7.8l3.9 5.6" transform="rotate(0)"/>', user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/>', out: '<path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/>', img: '<rect x="3.5" y="5" width="17" height="14" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="M20 16l-5-5-8 8"/>',
 };
 const ic = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
@@ -219,6 +219,7 @@ function todayList(d, wb, ck) {
   if (ck?.due) rows.push(['cal', `צ'ק-אין ${ck.every === 14 ? 'דו-שבועי' : 'שבועי'}`, 'שקילה + 30 שניות — בודקים אם מתקדמים נכון', false, 'checkin', '']);
   if (d.planned || d.trained) rows.push(['dumbbell', 'אימון', d.trained ? 'נרשם — כל הכבוד' : 'לפי התוכנית שלך היום מתאמנים', d.trained, d.trained ? 'go' : 'startToday', d.trained ? '#/train' : '']);
   if (w.weigh_day) rows.push(['scale', 'שקילה', w.weighed ? 'נשקלת היום' : 'בבוקר, אחרי שירותים ולפני אוכל', w.weighed, 'weigh', '']);
+  if (d.supp?.on) rows.push(['pill', d.supp.name, d.supp.taken ? (d.supp.streak > 1 ? `נלקח · ${d.supp.streak} ימים ברצף` : 'נלקח היום') : 'לחיצה אחרי שלקחת — כדי לא לשכוח', d.supp.taken, 'supp', d.supp.taken ? '0' : '1']);
   if (w.measure_day) rows.push(['ruler', 'מדידת היקפים', 'פעם ב-6 שבועות — הגיע הזמן', false, 'go', '#/body?t=measures']);
   const nextW = !w.weigh_day || w.weighed ? `שקילה הבאה: יום ${WD[new Date(w.next_weigh + 'T12:00:00').getDay()]}` : '';
   const tail = [nextW, w.measure_day ? '' : `מדידה בעוד ${w.days_to_measure} ימים`].filter(Boolean).join(' · ');
@@ -746,7 +747,13 @@ async function viewSettings() {
     <label class="f">מדידת היקפים כל (ימים)<input class="inp" name="measure_every_days" type="number" min="7" max="180" value="${p.measure_every_days || 42}"></label></div>
     <p class="mt">המשקל מתעדכן מהשקילות (במסך "התקדמות").</p></section>
   <button class="btn pri wide">שמירה</button></form>
+  <section class="card"><h2>תוסף יומי</h2><p class="mt">שורה ב"היום" בבית שמסמנים אחרי שלקחת — כדי לא לשכוח. בלי התראות.</p>
+    <label class="f row" style="gap:10px;align-items:center"><input type="checkbox" id="suppOn" style="width:22px;height:22px"> להציג בבית</label>
+    <label class="f">שם<input class="inp" id="suppName" maxlength="30" placeholder="קריאטין"></label></section>
   <section class="card"><h2>המטרות שלך</h2>${(p.goals || []).map((gg) => `<p class="goal">${ic('check')}${esc(gg)}</p>`).join('')}</section>`;
+  api('/api/fit/day?day=' + todayISO()).then((d) => { const on = $('#suppOn'), nm = $('#suppName'); if (!on) return; on.checked = d.supp.on; nm.value = d.supp.name;
+    const save = () => api('/api/fit/supp', { method: 'POST', body: { on: on.checked, name: nm.value } }).then(() => toast('נשמר')).catch(() => {});
+    on.onchange = save; nm.onchange = save; }).catch(() => {});
   $('#pF').onsubmit = async (e) => {
     e.preventDefault(); const fd = new FormData(e.target), f = Object.fromEntries(fd);
     const body = { name: f.name || null, age: +f.age, height_cm: +f.height_cm, sex: f.sex, measure_every_days: +f.measure_every_days, train_days: fd.getAll('td').map(Number), weigh_days: fd.getAll('wg').map(Number), protein_mode: f.protein_mode, workouts_goal: +f.workouts_goal, rest_cut: +f.rest_cut, checkin_wd: +f.checkin_wd, checkin_every: +f.checkin_every,
@@ -817,6 +824,10 @@ const A = {
         try { await api('/api/fit/templates' + (v ? '/' + v : ''), { method: v ? 'PUT' : 'POST', body }); close(); celebrate('התוכנית נשמרה'); render(); } catch { /* */ }
       };
     });
+  },
+  supp: async (b, v) => {
+    b.classList.toggle('done', v === '1');
+    try { const r = await api('/api/fit/supp', { method: 'POST', body: { day: todayISO(), taken: v === '1' } }); if (v === '1') toast(`${r.name} — סומן ✓`); render(); } catch { render(); }
   },
   weigh: () => {
     sheet('שקילה', `<form id="qwF"><label class="f">משקל (ק"ג)<input class="inp big-in" name="kg" type="number" step="0.1" min="30" max="300" inputmode="decimal" required autofocus placeholder="${S.me.profile ? '' : ''}"></label>

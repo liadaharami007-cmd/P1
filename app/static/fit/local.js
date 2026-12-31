@@ -841,7 +841,26 @@ function daySummary(day = today()) {
   return { day, profile: { name: p.name, goals: p.goals }, targets: t, targets_train: p.targets, rest_cut: +p.rest_cut || 0, intake: got,
     remaining: { kcal_min: Math.round(t.kcal_min - got.kcal), kcal_max: Math.round(t.kcal_max - got.kcal), protein: r1(t.protein - got.protein), carbs: r1(t.carbs - got.carbs), fat: r1(t.fat - got.fat) },
     target_kcal: Math.round((t.kcal_min + t.kcal_max) / 2), weight: w, weight_source: wSrc, energy, activity: act, trained, meals: mealsOf(day), summary: sentence(got, t, trained),
-    ...dayMeta(day, p, trained) };
+    ...dayMeta(day, p, trained), supp: suppInfo(day) };
+}
+// תוסף יומי (קריאטין): סימון "לקחתי" — נשמר לפי תאריך, בלי התראות
+function suppInfo(day) {
+  const s = D.settings || {}, on = s.supp_on !== false, days = s.supp_days || {};
+  let streak = 0, d = days[day] ? day : addDays(day, -1);
+  while (days[d]) { streak++; d = addDays(d, -1); }
+  return { on, name: s.supp_name || 'קריאטין', taken: !!days[day], streak };
+}
+function setSupp(body) {
+  const s = (D.settings ||= {});
+  if ('on' in body) s.supp_on = !!body.on;
+  if (body.name != null) { const n = String(body.name).trim().slice(0, 30); if (n) s.supp_name = n; }
+  if (body.day) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(body.day) || body.day > today()) throw new HttpError(422, 'תאריך לא תקין');
+    const days = (s.supp_days ||= {});
+    if (body.taken) days[body.day] = hhmm(); else delete days[body.day];
+    const keep = Object.keys(days).sort().slice(-120); for (const k of Object.keys(days)) if (!keep.includes(k)) delete days[k];
+  }
+  return suppInfo(body.day || today());
 }
 function dayMeta(day, p, trained) {
   const planned = (p.train_days || []).includes(weekday(day));
@@ -1162,6 +1181,7 @@ export async function handle(url, { method = 'GET', body } = {}) {
         return { ok: true, usda_key: !!D.settings.usda_key, gemini_key: !!D.settings.gemini_key };
       }
       case 'GET day': return daySummaryFull(q.get('day') || today());
+      case 'POST supp': return setSupp(body || {});
       case 'GET live': return { live: D.live || null };
       case 'PUT live': { const l = body?.live ?? null; if (l && JSON.stringify(l).length > 60000) throw new HttpError(422, 'האימון הפעיל גדול מדי'); D.live = l; return { ok: true }; }
       case 'GET weight': return weightAnalysis();
